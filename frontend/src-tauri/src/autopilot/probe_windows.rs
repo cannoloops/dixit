@@ -1,5 +1,6 @@
-//! Windows glue: who holds the microphone (the privacy registry behind the mic icon in the
-//! taskbar) and which meeting windows are open (top-level window titles).
+//! Windows glue: who holds the microphone (active capture sessions of the audio engine, plus the
+//! privacy registry behind the mic icon in the taskbar) and which meeting windows are open
+//! (top-level window titles).
 #![cfg(target_os = "windows")]
 
 use super::platform::{self, AppKind, Platform};
@@ -26,8 +27,73 @@ fn kind_for_entry(entry: &str) -> Option<AppKind> {
     }
 }
 
-/// App kinds currently capturing the mic: Windows keeps LastUsedTimeStop at 0 while in use.
+/// App kinds currently capturing the mic, from either source.
 fn mic_users() -> Vec<AppKind> {
+    let mut kinds = mic_sessions();
+    for kind in registry_mic_users() {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+/// App kinds with an active capture session on any microphone, straight from the audio engine.
+/// The primary source: on some PCs (seen on Windows 11 build 26300) the privacy registry below
+/// stops being updated, and Teams calls never showed up there.
+fn mic_sessions() -> Vec<AppKind> {
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::{
+        eCapture, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+        MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+
+    let own = std::process::id();
+    let mut kinds = Vec::new();
+    let result: windows::core::Result<()> = unsafe {
+        // ponytail: never uninitialized; a thread already in another apartment just fails below
+        // and the registry stays the only source.
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        (|| {
+            let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = enumerator.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+            for i in 0..devices.GetCount()? {
+                let Ok(manager) = devices.Item(i).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                else {
+                    continue;
+                };
+                let sessions = manager.GetSessionEnumerator()?;
+                for j in 0..sessions.GetCount()? {
+                    let Ok(control) = sessions.GetSession(j) else { continue };
+                    if control.GetState().ok() != Some(AudioSessionStateActive) {
+                        continue;
+                    }
+                    let Ok(pid) = control.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()) else {
+                        continue;
+                    };
+                    if pid == 0 || pid == own {
+                        continue;
+                    }
+                    if let Some(kind) = exe_of(pid).as_deref().and_then(kind_for_entry) {
+                        if !kinds.contains(&kind) {
+                            kinds.push(kind);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })()
+    };
+    if let Err(e) = result {
+        log::debug!("Autopilot: mic sessions unavailable: {e}");
+    }
+    kinds
+}
+
+/// App kinds the privacy registry marks as using the mic: Windows keeps LastUsedTimeStop at 0
+/// while in use.
+fn registry_mic_users() -> Vec<AppKind> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let in_use = |k: &RegKey| {
         k.get_value::<u64, _>("LastUsedTimeStop").ok() == Some(0)
@@ -58,11 +124,8 @@ fn mic_users() -> Vec<AppKind> {
 
 /// (exe name in lowercase, title) of every visible top-level window with a title.
 fn windows() -> Vec<(String, String)> {
-    use windows::core::{BOOL, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, MAX_PATH};
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible};
 
     unsafe extern "system" fn collect(hwnd: HWND, out: LPARAM) -> BOOL {
@@ -83,20 +146,31 @@ fn windows() -> Vec<(String, String)> {
     }
     found
         .into_iter()
-        .filter_map(|(hwnd, title)| unsafe {
+        .filter_map(|(hwnd, title)| {
             let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
-            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; MAX_PATH as usize];
-            let mut len = buf.len() as u32;
-            let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
-            let _ = CloseHandle(process);
-            ok.ok()?;
-            let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
-            let exe = path.rsplit('\\').next().unwrap_or(&path).to_string();
-            Some((exe, title))
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32)) };
+            Some((exe_of(pid)?, title))
         })
         .collect()
+}
+
+/// Lowercase exe name of a process ("ms-teams.exe").
+fn exe_of(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, MAX_PATH};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; MAX_PATH as usize];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(process);
+        ok.ok()?;
+        let path = String::from_utf16_lossy(&buf[..len as usize]).to_ascii_lowercase();
+        Some(path.rsplit('\\').next().unwrap_or(&path).to_string())
+    }
 }
 
 /// Browser window titles end with " - Google Chrome", " - Profilo 1 - Microsoft Edge"…: drop
@@ -213,7 +287,7 @@ mod tests {
     #[test]
     #[ignore]
     fn probe_windows_smoke() {
-        println!("mic_users={:?}", mic_users());
+        println!("mic_sessions={:?} registry={:?}", mic_sessions(), registry_mic_users());
         for (exe, title) in windows() {
             println!("{exe}: {title}");
         }
