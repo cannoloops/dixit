@@ -20,7 +20,7 @@ export const t = makeT({
     // Setup overview
     overviewTitle: 'Prima configurazione',
     overviewDescription:
-      'Trascrizione e riassunti girano sul tuo computer con due modelli di intelligenza artificiale già scaricati sul tuo computer.',
+      'Trascrizione e riassunti girano sul tuo computer con due modelli di intelligenza artificiale già scaricati.',
     transcriptionEngine: 'Motore di trascrizione',
     transcriptionPurpose: 'Trasforma le voci della call in testo.',
     summaryEngine: 'Motore di riassunto',
@@ -32,8 +32,18 @@ export const t = makeT({
     // Base models (first launch)
     modelsTitle: 'Scarico i modelli',
     modelsDescription:
-      'Trascrizione e riassunti girano sul tuo computer. Al primo avvio Dixit scarica i suoi modelli di intelligenza artificiale, circa {size}: tienilo aperto e collegato a internet.',
+      'Dixit scarica circa {size} di modelli, una volta sola: poi trascrizione e riassunti girano sul tuo computer. Durante il download tienilo aperto e collegato a internet.',
     modelsResume: 'Se il download si interrompe, riparte da dove era arrivato.',
+    modelsStart: 'Inizia download',
+    modelsLater: 'Più tardi',
+    modelsLaterHint: 'Più tardi chiude Dixit: il download riprende al prossimo avvio.',
+    modelsErrorNetwork: 'Connessione assente o interrotta. Controlla la rete e riprova.',
+    modelsErrorDisk: 'Spazio su disco insufficiente: servono circa {size} liberi. Libera spazio e riprova.',
+    modelsErrorGeneric: 'Download non riuscito. Riprova.',
+    modelsRate: '{speed}, mancano {time}',
+    modelsLessThanMinute: 'meno di un minuto',
+    modelsMinutes: 'circa {n} min',
+    modelsHours: 'circa {h} h {m} min',
 
     // Downloads
     downloadsTitle: 'Download dei modelli',
@@ -80,6 +90,7 @@ export const t = makeT({
     checking: 'Verifica…',
     openSettings: 'Apri Impostazioni',
     openSettingsFailed: 'Impossibile aprire Impostazioni di Sistema',
+    finishFailed: 'Impossibile completare la configurazione. Riprova.',
     displayNameLabel: 'Il tuo nome (come appare in Teams, es. Rossi Mario)',
     displayNamePlaceholder: 'Cognome Nome',
     displayNameHint:
@@ -106,7 +117,7 @@ export const t = makeT({
     // Setup overview
     overviewTitle: 'First-time setup',
     overviewDescription:
-      'Transcription and summaries run on your computer with two artificial intelligence models already downloaded to your computer.',
+      'Transcription and summaries run on your computer with two artificial intelligence models already downloaded.',
     transcriptionEngine: 'Transcription engine',
     transcriptionPurpose: 'Turns the voices on the call into text.',
     summaryEngine: 'Summary engine',
@@ -118,8 +129,18 @@ export const t = makeT({
     // Base models (first launch)
     modelsTitle: 'Downloading the models',
     modelsDescription:
-      'Transcription and summaries run on your computer. On first launch Dixit downloads its artificial intelligence models, about {size}: keep it open and online.',
+      'Dixit downloads about {size} of models, only once: then transcription and summaries run on your computer. Keep it open and online while it downloads.',
     modelsResume: 'If the download stops, it picks up where it left off.',
+    modelsStart: 'Start download',
+    modelsLater: 'Later',
+    modelsLaterHint: 'Later quits Dixit: the download resumes on next launch.',
+    modelsErrorNetwork: 'No connection, or it dropped. Check the network and try again.',
+    modelsErrorDisk: 'Not enough disk space: about {size} must be free. Free up space and try again.',
+    modelsErrorGeneric: 'Download failed. Try again.',
+    modelsRate: '{speed}, {time} left',
+    modelsLessThanMinute: 'less than a minute',
+    modelsMinutes: 'about {n} min',
+    modelsHours: 'about {h} h {m} min',
 
     // Downloads
     downloadsTitle: 'Downloading models',
@@ -164,6 +185,7 @@ export const t = makeT({
     checking: 'Checking…',
     openSettings: 'Open Settings',
     openSettingsFailed: 'Could not open System Settings',
+    finishFailed: 'Could not finish setup. Try again.',
     displayNameLabel: 'Your name (as it appears in Teams, e.g. Rossi Mario)',
     displayNamePlaceholder: 'Last name First name',
     displayNameHint:

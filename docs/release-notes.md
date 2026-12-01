@@ -1,3 +1,30 @@
+**Novità in 1.0.0**
+- Al primo avvio Dixit chiede prima di scaricare i modelli (circa 9 GB), mostra velocità e tempo che manca e, se qualcosa va storto, spiega l'errore in italiano.
+- In Impostazioni › Registrazioni › Spazio su disco vedi quanto occupano le tue registrazioni, tra audio e trascrizioni.
+- Se hai modificato a mano un riassunto, Dixit chiede conferma prima di rigenerarlo o di cambiare il tipo di call.
+- La trascrizione nativa di Teams si chiede anche dal menu di Dixit nella barra dei menu, non solo dal banner.
+- Dixit non si riavvia più per un aggiornamento mentre stai registrando.
+- Con la barra laterale chiusa, un puntino ti ricorda che stai registrando.
+- Ritocchi all'interfaccia: i secondi dell'automazione si scrivono normalmente, le lingue di Importa audio e Ritrascrivi sono in italiano, contrasti più leggibili.
+
+**Novità in 0.3.0**
+- Dopo ogni aggiornamento Dixit ti mostra in un pannello cosa è cambiato, anche se hai saltato qualche versione. Lo rivedi da Impostazioni › Info › Rivedi le novità.
+- Prima di aggiornare, la finestra dell'aggiornamento ti dice cosa porta la nuova versione.
+- La guida di Dixit si apre da Impostazioni › Info › Guida, aggiornata con le funzioni più recenti (spazio su disco, nomi da Google Meet).
+
+**Novità in 0.2.12**
+- La compressione automatica dell'audio è più prudente: controlla ogni file fino all'ultimo secondo prima di sostituire l'originale, e non tocca mai un file su cui sta già lavorando un'altra copia di Dixit.
+
+**Novità in 0.2.11**
+- Le registrazioni occupano un terzo dello spazio: l'audio si salva a una qualità pensata per la voce, senza differenze nella trascrizione.
+- Dixit comprime da solo, in background, l'audio delle riunioni già registrate: libera alcuni GB senza perdere niente.
+- In Impostazioni › Registrazioni puoi far spostare nel Cestino l'audio delle riunioni più vecchie di 3, 6 o 12 mesi: trascrizione, riassunto e note restano. Di default è spento.
+
+**Novità in 0.2.10**
+- Dixit si collega anche a Codex, Antigravity, Gemini CLI, Cursor e VS Code: in Impostazioni › Automazione › Agenti scegli il tuo agente e copi il comando pronto.
+- Su Google Meet nel browser i parlanti hanno il loro nome: Dixit accende i sottotitoli di Meet (li vedi solo tu) e ne prende i nomi. Se li spegni, restano spenti.
+- Su Meet in Chrome una call non si spezza più in tante registrazioni quando accendi la camera o condividi lo schermo, e il titolo della riunione è solo il suo nome.
+
 **Novità in 0.2.9**
 - «Attiva e configura» nella presentazione degli agenti apre davvero Impostazioni › Automazione, dove trovi il server MCP già acceso.
 

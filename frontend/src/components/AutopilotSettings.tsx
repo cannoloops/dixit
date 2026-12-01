@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Copy, Loader2 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
@@ -19,12 +20,24 @@ export interface AutopilotSettingsValue {
 }
 
 const MCP_URL = 'http://127.0.0.1:7337/mcp';
-const CLAUDE_CODE_CMD = `claude mcp add --transport http --scope user dixit ${MCP_URL}`;
-const CLAUDE_DESKTOP_JSON = JSON.stringify(
-  { mcpServers: { dixit: { command: 'npx', args: ['-y', 'mcp-remote', MCP_URL] } } },
-  null,
-  2,
-);
+const json = (o: unknown) => JSON.stringify(o, null, 2);
+
+/** How to connect each agent to the MCP server: label, i18n key of the instruction, snippet. */
+const CLIENTS = [
+  { id: 'claude-code', label: 'Claude Code', how: 'mcpHowClaudeCode', snippet: `claude mcp add --transport http --scope user dixit ${MCP_URL}` },
+  {
+    id: 'claude-desktop',
+    label: 'Claude Desktop',
+    how: 'mcpHowClaudeDesktop',
+    snippet: json({ mcpServers: { dixit: { command: 'npx', args: ['-y', 'mcp-remote', MCP_URL] } } }),
+  },
+  { id: 'codex', label: 'Codex (CLI, app, IDE)', how: 'mcpHowCodex', snippet: `codex mcp add dixit --url ${MCP_URL}` },
+  { id: 'antigravity', label: 'Antigravity', how: 'mcpHowAntigravity', snippet: json({ mcpServers: { dixit: { serverUrl: MCP_URL } } }) },
+  { id: 'gemini', label: 'Gemini CLI', how: 'mcpHowGemini', snippet: `gemini mcp add --transport http --scope user dixit ${MCP_URL}` },
+  { id: 'cursor', label: 'Cursor', how: 'mcpHowCursor', snippet: json({ mcpServers: { dixit: { url: MCP_URL } } }) },
+  { id: 'vscode', label: 'VS Code', how: 'mcpHowVscode', snippet: `code --add-mcp '${JSON.stringify({ name: 'dixit', type: 'http', url: MCP_URL })}'` },
+  { id: 'other', label: null, how: 'mcpHowOther', snippet: MCP_URL },
+] as const;
 
 /** A snippet to paste elsewhere, with a copy button. */
 function CopyBlock({ text }: { text: string }) {
@@ -43,11 +56,36 @@ function CopyBlock({ text }: { text: string }) {
 }
 
 /** Trascrivi: automatic start/stop on calls, Teams integration, speaker name. */
+/** Seconds field: free typing, clamped and saved on blur or Enter (not at every keystroke). */
+function SecondsInput({ id, min, value, onCommit }: { id: string; min: number; value: number; onCommit: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const v = Math.max(min, Math.round(Number(draft)) || min);
+    setDraft(String(v));
+    if (v !== value) onCommit(v);
+  };
+  return (
+    <Input
+      id={id}
+      type="number"
+      min={min}
+      className="w-24 tabular-nums"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === 'Enter') commit(); }}
+    />
+  );
+}
+
 export function AutopilotSettings() {
   const [settings, setSettings] = useState<AutopilotSettingsValue | null>(null);
   const [dumping, setDumping] = useState(false);
   // true = listening, false = off, string = why it could not start
   const [mcp, setMcp] = useState<boolean | string>(false);
+  const [clientId, setClientId] = useState<string>(CLIENTS[0].id);
+  const client = CLIENTS.find((c) => c.id === clientId) ?? CLIENTS[0];
 
   const refreshMcp = useCallback(async () => {
     setMcp(await invoke<boolean>('mcp_status').catch((e) => String(e)));
@@ -105,24 +143,10 @@ export function AutopilotSettings() {
           <Switch id="auto-start" checked={settings.auto_start} onCheckedChange={(v) => save({ auto_start: v })} />
         </SettingRow>
         <SettingRow label={t('startAfter')} htmlFor="start-after-secs">
-          <Input
-            id="start-after-secs"
-            type="number"
-            min={1}
-            className="w-24 tabular-nums"
-            value={settings.start_after_secs}
-            onChange={(e) => save({ start_after_secs: Math.max(1, Number(e.target.value) || 1) })}
-          />
+          <SecondsInput id="start-after-secs" min={1} value={settings.start_after_secs} onCommit={(v) => save({ start_after_secs: v })} />
         </SettingRow>
         <SettingRow label={t('stopAfter')} htmlFor="stop-after-secs">
-          <Input
-            id="stop-after-secs"
-            type="number"
-            min={10}
-            className="w-24 tabular-nums"
-            value={settings.stop_after_secs}
-            onChange={(e) => save({ stop_after_secs: Math.max(10, Number(e.target.value) || 10) })}
-          />
+          <SecondsInput id="stop-after-secs" min={10} value={settings.stop_after_secs} onCommit={(v) => save({ stop_after_secs: v })} />
         </SettingRow>
       </SettingsSection>
 
@@ -162,7 +186,7 @@ export function AutopilotSettings() {
           label={t('mcpEnabled')}
           description={
             typeof mcp === 'string' ? (
-              <span role="alert" className="text-destructive">{t('mcpError', { error: mcp })}</span>
+              <span role="alert" className="text-error">{t('mcpError', { error: mcp })}</span>
             ) : mcp ? (
               t('mcpListening', { url: MCP_URL })
             ) : (
@@ -176,14 +200,21 @@ export function AutopilotSettings() {
         {settings.mcp_enabled && (
           <div className="space-y-4 py-3 text-sm">
             <div className="space-y-1.5">
-              <p className="font-medium">{t('mcpClaudeCode')}</p>
-              <p className="text-xs text-muted-foreground">{t('mcpClaudeCodeDesc')}</p>
-              <CopyBlock text={CLAUDE_CODE_CMD} />
-            </div>
-            <div className="space-y-1.5">
-              <p className="font-medium">{t('mcpClaudeDesktop')}</p>
-              <p className="text-xs text-muted-foreground">{t('mcpClaudeDesktopDesc')}</p>
-              <CopyBlock text={CLAUDE_DESKTOP_JSON} />
+              <p className="font-medium">{t('mcpClient')}</p>
+              <Select value={clientId} onValueChange={setClientId}>
+                <SelectTrigger className="w-64" aria-label={t('mcpClient')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {CLIENTS.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.label ?? t('mcpOther')}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">{t(client.how)}</p>
+              <CopyBlock text={client.snippet} />
             </div>
             <div className="space-y-1">
               <p className="font-medium">{t('mcpUsage')}</p>

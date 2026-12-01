@@ -99,6 +99,8 @@ export const t = makeT({
     updatePrepareFailed: "Impossibile preparare l'aggiornamento: {error}",
     updateInstalled: 'Aggiornamento installato. Dixit si riavvia…',
     updateInstallFailed: 'Download o installazione non riusciti.',
+    updateAfterRecording: 'Installa a registrazione finita: il riavvio la interromperebbe.',
+    updateInstalledLater: 'Aggiornamento installato: sarà attivo al prossimo avvio di Dixit.',
     updateFailedToast: 'Aggiornamento non riuscito: {error}',
 
     // Shell toasts
@@ -188,10 +190,16 @@ export const t = makeT({
     adExample: 'Esempio di evento',
     adKeep: 'Lasciale attive',
     adDisable: 'Disattiva statistiche',
+    // What's new after an update
+    whatsNewTitle: 'Novità di Dixit {version}',
+    whatsNewBody: 'Dixit si è aggiornato. Ecco cosa cambia per te.',
+    whatsNewOk: 'Ho capito',
+    whatsNewAgain: 'Rivedi le novità',
+    openGuide: 'Guida',
     // Agents announcement
     agentsTitle: 'Novità: Dixit lavora con i tuoi agenti',
     agentsBody:
-      'Collega Claude Code o Claude Desktop a Dixit e chiedigli cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video. Tutto resta su questo computer.',
+      'Collega a Dixit il tuo agente (Claude, Codex, Antigravity e altri) e chiedigli cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video. Tutto resta su questo computer.',
     agentsLater: 'In Impostazioni › Automazione › Agenti, quando vuoi.',
     agentsEnable: 'Attiva e configura',
     agentsNotNow: 'Non ora',
@@ -298,6 +306,8 @@ export const t = makeT({
     updatePrepareFailed: 'Could not prepare the update: {error}',
     updateInstalled: 'Update installed. Dixit is restarting…',
     updateInstallFailed: 'Download or installation failed.',
+    updateAfterRecording: 'Install once the recording ends: restarting would stop it.',
+    updateInstalledLater: 'Update installed: it takes effect next time Dixit starts.',
     updateFailedToast: 'Update failed: {error}',
 
     // Shell toasts
@@ -387,10 +397,16 @@ export const t = makeT({
     adExample: 'Example event',
     adKeep: 'Keep it on',
     adDisable: 'Turn off analytics',
+    // What's new after an update
+    whatsNewTitle: 'What’s new in Dixit {version}',
+    whatsNewBody: 'Dixit has been updated. Here is what changes for you (in Italian).',
+    whatsNewOk: 'Got it',
+    whatsNewAgain: 'See what’s new',
+    openGuide: 'Guide',
     // Agents announcement
     agentsTitle: 'New: Dixit works with your agents',
     agentsBody:
-      'Connect Claude Code or Claude Desktop to Dixit and ask what was said in the current call, search past meetings, or have an audio or video file transcribed. Everything stays on this computer.',
+      'Connect your agent (Claude, Codex, Antigravity and more) to Dixit and ask what was said in the current call, search past meetings, or have an audio or video file transcribed. Everything stays on this computer.',
     agentsLater: 'In Settings › Automation › Agents, whenever you like.',
     agentsEnable: 'Turn on and set up',
     agentsNotNow: 'Not now',

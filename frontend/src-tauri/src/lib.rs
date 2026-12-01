@@ -52,6 +52,7 @@ pub mod library;
 pub mod mcp;
 pub mod mcp_tools;
 pub mod meeting_folder;
+pub mod meet;
 pub mod notes;
 pub mod notifications;
 pub mod ollama;
@@ -62,6 +63,7 @@ pub mod groq;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod search;
+pub mod space_saver;
 pub mod state;
 pub mod speakers;
 pub mod summary;
@@ -275,6 +277,12 @@ async fn stop_recording<R: Runtime>(app: AppHandle<R>, args: RecordingArgs) -> R
             Err(format!("Failed to stop recording: {}", e))
         }
     }
+}
+
+/// The changelog of every release, for the "Novità" panel shown after an update.
+#[tauri::command]
+fn release_notes() -> &'static str {
+    include_str!("../../../docs/release-notes.md")
 }
 
 #[tauri::command]
@@ -541,6 +549,7 @@ pub fn run() {
             let mcp_enabled = autopilot::settings::load(_app.handle()).mcp_enabled;
             mcp::set_pool_source(_app.handle().clone());
             search::spawn(_app.handle().clone());
+            space_saver::spawn(_app.handle().clone());
             tauri::async_runtime::spawn(mcp::apply(mcp_enabled));
 
             // Initialize notification system with proper defaults
@@ -648,6 +657,8 @@ pub fn run() {
             start_recording,
             stop_recording,
             is_recording,
+            release_notes,
+            space_saver::recordings_space_usage,
             get_transcription_status,
             read_audio_file,
             save_transcript,

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { FolderOpen } from 'lucide-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { invoke } from '@tauri-apps/api/core';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
 import Analytics from '@/lib/analytics';
@@ -10,6 +11,7 @@ import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { SettingsSection, SettingRow } from '@/components/molecules/form-components/setting-row';
 import { t } from '@/i18n/settings';
+import { formatBytes } from '@/lib/utils';
 
 export interface RecordingPreferences {
   save_folder: string;
@@ -17,6 +19,7 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  delete_audio_after_months?: number;
 }
 
 interface RecordingSettingsProps {
@@ -32,6 +35,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     preferred_system_device: null
   });
   const [loading, setLoading] = useState(true);
+  const [space, setSpace] = useState<{ total_bytes: number; audio_bytes: number; meetings: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
   const { isRecording } = useRecordingState();
@@ -58,6 +62,11 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     };
 
     loadPreferences();
+  }, []);
+
+  // Disk space of the recordings (walks the folder: computed once per visit)
+  useEffect(() => {
+    invoke<typeof space>('recordings_space_usage').then(setSpace).catch(console.error);
   }, []);
 
   // Load recording notification preference
@@ -106,6 +115,19 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       has_preferred_microphone: (!!devices.micDevice).toString(),
       has_preferred_system_audio: (!!devices.systemDevice).toString()
     });
+  };
+
+  const handleDeleteAudioChange = async (value: string) => {
+    const newPreferences = { ...preferences, delete_audio_after_months: Number(value) };
+    setPreferences(newPreferences);
+    try {
+      await invoke('set_recording_preferences', { preferences: newPreferences });
+      onSave?.(newPreferences);
+      toast.success(t('prefSaved'));
+    } catch (error) {
+      console.error('Failed to save recording preferences:', error);
+      toast.error(t('prefNotSaved'));
+    }
   };
 
   const handleOpenFolder = async () => {
@@ -194,11 +216,43 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
             >
               <span className="text-sm text-muted-foreground">{preferences.file_format.toUpperCase()}</span>
             </SettingRow>
+            <SettingRow label={t('deleteAudio')} description={t('deleteAudioDesc')}>
+              <Select value={String(preferences.delete_audio_after_months ?? 0)} onValueChange={handleDeleteAudioChange}>
+                <SelectTrigger className="w-40" aria-label={t('deleteAudio')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="0">{t('deleteAudioNever')}</SelectItem>
+                  {[3, 6, 12].map((n) => (
+                    <SelectItem key={n} value={String(n)}>{t('deleteAudioMonths', { n })}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingRow>
           </>
         )}
 
         {!preferences.auto_save && (
           <p className="py-2.5 text-sm text-muted-foreground">{t('audioDisabled')}</p>
+        )}
+      </SettingsSection>
+
+      <SettingsSection title={t('spaceSection')}>
+        <SettingRow
+          label={t('spaceRecordings')}
+          description={space ? t('spaceRecordingsDesc', { n: space.meetings }) : undefined}
+        >
+          <span className="text-sm tabular-nums">{space ? formatBytes(space.total_bytes) : t('spaceLoading')}</span>
+        </SettingRow>
+        {space && (
+          <>
+            <SettingRow label={t('spaceAudio')}>
+              <span className="text-sm tabular-nums">{formatBytes(space.audio_bytes)}</span>
+            </SettingRow>
+            <SettingRow label={t('spaceOther')} description={t('spaceOtherDesc')}>
+              <span className="text-sm tabular-nums">{formatBytes(space.total_bytes - space.audio_bytes)}</span>
+            </SettingRow>
+          </>
         )}
       </SettingsSection>
 
