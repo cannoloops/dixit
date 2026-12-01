@@ -8,7 +8,7 @@ pub mod backend_config;
 pub mod core_audio;
 
 #[cfg(target_os = "windows")]
-pub mod process_loopback;
+pub mod endpoint_loopback;
 
 // Re-export capture functionality
 pub use system::{

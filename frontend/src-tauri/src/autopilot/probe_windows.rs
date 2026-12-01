@@ -155,7 +155,7 @@ fn windows() -> Vec<(String, String)> {
 }
 
 /// Lowercase exe name of a process ("ms-teams.exe").
-fn exe_of(pid: u32) -> Option<String> {
+pub(crate) fn exe_of(pid: u32) -> Option<String> {
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{CloseHandle, MAX_PATH};
     use windows::Win32::System::Threading::{
