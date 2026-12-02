@@ -333,7 +333,7 @@ export function useRecordingStop(
                 Analytics.trackButtonClick('view_meeting_from_toast', 'recording_complete');
               }
             },
-            duration: 10000,
+            duration: 3000,
           });
 
           // Auto-navigate after a short delay with source parameter
