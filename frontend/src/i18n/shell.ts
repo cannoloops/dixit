@@ -68,7 +68,7 @@ export const t = makeT({
     summaryAlreadyDone: 'Il riassunto era già finito o partito',
     delete: 'Elimina',
     unknownError: 'Errore sconosciuto',
-    summaryTimeout: 'Il riassunto ha superato i 15 minuti. Riprova o controlla il modello scelto.',
+    summaryTimeout: 'Il riassunto ha superato un’ora. Riprova o controlla il modello scelto.',
     dialog: 'Finestra',
 
     // About
@@ -275,7 +275,7 @@ export const t = makeT({
     summaryAlreadyDone: 'The summary had already finished or started',
     delete: 'Delete',
     unknownError: 'Unknown error',
-    summaryTimeout: 'The summary took longer than 15 minutes. Try again or check the selected model.',
+    summaryTimeout: 'The summary took longer than an hour. Try again or check the selected model.',
     dialog: 'Dialog',
 
     // About

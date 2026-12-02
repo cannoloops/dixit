@@ -159,7 +159,7 @@ export function SummaryGeneratorButtonGroup({
             </Button>
           </DialogTrigger>
         )}
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent aria-describedby={undefined} className="max-w-2xl">
           <VisuallyHidden>
             <DialogTitle>{t('modelSettings')}</DialogTitle>
           </VisuallyHidden>

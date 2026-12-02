@@ -219,7 +219,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   ) => {
     stopSummaryPolling(meetingId);
     let pollCount = 0;
-    const maxPolls = 200;
+    // One poll every 5 s. The backend times out each generation on its own (15 min) and a long
+    // meeting takes several, so this is only a safety net: one hour.
+    const maxPolls = 720;
     const poll = async () => {
       const entry = summaryPollsRef.current.get(meetingId);
       if (!entry || entry.processId !== processId || entry.inFlight) {

@@ -274,13 +274,15 @@ jobs:
       - name: Build llama-helper sidecar
         shell: pwsh
         run: |
-          # Build llama-helper without GPU features (CPU-only)
-          # Note: Vulkan build has CMake race condition issues with llama-cpp-sys-2
-          # The Tauri app itself uses whisper-rs with Vulkan for transcription
-          # llama-helper is for LLM inference and works fine on CPU
-          Write-Host "Building llama-helper sidecar (CPU-only)..."
+          # Vulkan for the summary model (on CPU a 1 h meeting takes ~15 min). The Vulkan build of
+          # llama-cpp-sys-2 has been flaky (CMake race), so a failure falls back to the CPU build.
+          Write-Host "Building llama-helper sidecar (Vulkan)..."
+          cargo build --release -p llama-helper --features vulkan
 
-          cargo build --release -p llama-helper
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Vulkan build of llama-helper failed, building CPU-only"
+            cargo build --release -p llama-helper
+          }
 
           if ($LASTEXITCODE -ne 0) {
             Write-Error "Failed to build llama-helper"
