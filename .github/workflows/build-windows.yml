@@ -275,9 +275,9 @@ jobs:
         shell: pwsh
         run: |
           # Vulkan for the summary model (on CPU a 1 h meeting takes ~15 min); if its build fails
-          # the CPU build is used instead. With the Visual Studio generator the vulkan-shaders-gen
-          # sub-build of llama.cpp fails ("Not a file: .../cmake_install.cmake"): build it with
-          # Ninja, in the MSVC dev shell, in its own target dir (no stale VS CMake cache).
+          # the CPU build is used instead. The vulkan-shaders-gen sub-build of llama.cpp nests deep
+          # enough to pass Windows' 260-char path limit under target/ (LNK1104 on its manifest), so
+          # it gets a short target dir of its own; Ninja in the MSVC dev shell as the generator.
           Write-Host "Building llama-helper sidecar (Vulkan)..."
           $helper = "target/release/llama-helper.exe"
           $root = (Get-Location).Path
@@ -288,7 +288,7 @@ jobs:
             Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
             Set-Location $root
             $env:CMAKE_GENERATOR = "Ninja"
-            $env:CARGO_TARGET_DIR = "$root/target/vulkan-helper"
+            $env:CARGO_TARGET_DIR = "C:\lh"
             cargo build --release -p llama-helper --features vulkan
             $vulkanOk = $LASTEXITCODE -eq 0
           } catch {
@@ -299,7 +299,7 @@ jobs:
           }
 
           if ($vulkanOk) {
-            $helper = "target/vulkan-helper/release/llama-helper.exe"
+            $helper = "C:\lh\release\llama-helper.exe"
           } else {
             Write-Warning "Vulkan build of llama-helper failed, building CPU-only"
             cargo build --release -p llama-helper
