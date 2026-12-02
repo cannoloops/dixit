@@ -274,12 +274,33 @@ jobs:
       - name: Build llama-helper sidecar
         shell: pwsh
         run: |
-          # Vulkan for the summary model (on CPU a 1 h meeting takes ~15 min). The Vulkan build of
-          # llama-cpp-sys-2 has been flaky (CMake race), so a failure falls back to the CPU build.
+          # Vulkan for the summary model (on CPU a 1 h meeting takes ~15 min); if its build fails
+          # the CPU build is used instead. With the Visual Studio generator the vulkan-shaders-gen
+          # sub-build of llama.cpp fails ("Not a file: .../cmake_install.cmake"): build it with
+          # Ninja, in the MSVC dev shell, in its own target dir (no stale VS CMake cache).
           Write-Host "Building llama-helper sidecar (Vulkan)..."
-          cargo build --release -p llama-helper --features vulkan
+          $helper = "target/release/llama-helper.exe"
+          $root = (Get-Location).Path
+          $vulkanOk = $false
+          try {
+            $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+            Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+            Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64"
+            Set-Location $root
+            $env:CMAKE_GENERATOR = "Ninja"
+            $env:CARGO_TARGET_DIR = "$root/target/vulkan-helper"
+            cargo build --release -p llama-helper --features vulkan
+            $vulkanOk = $LASTEXITCODE -eq 0
+          } catch {
+            Write-Warning "MSVC dev shell: $_"
+          } finally {
+            Set-Location $root
+            Remove-Item Env:CMAKE_GENERATOR, Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+          }
 
-          if ($LASTEXITCODE -ne 0) {
+          if ($vulkanOk) {
+            $helper = "target/vulkan-helper/release/llama-helper.exe"
+          } else {
             Write-Warning "Vulkan build of llama-helper failed, building CPU-only"
             cargo build --release -p llama-helper
           }
@@ -291,9 +312,9 @@ jobs:
 
           # Copy binary to binaries directory
           New-Item -ItemType Directory -Force -Path "frontend/src-tauri/binaries" | Out-Null
-          Copy-Item "target/release/llama-helper.exe" -Destination "frontend/src-tauri/binaries/llama-helper-x86_64-pc-windows-msvc.exe"
+          Copy-Item $helper -Destination "frontend/src-tauri/binaries/llama-helper-x86_64-pc-windows-msvc.exe"
 
-          Write-Host "Copied llama-helper to frontend/src-tauri/binaries/"
+          Write-Host "Copied $helper to frontend/src-tauri/binaries/"
           Get-ChildItem "frontend/src-tauri/binaries/"
 
       - name: Cache FFmpeg binary
