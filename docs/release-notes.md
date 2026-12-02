@@ -1,3 +1,7 @@
+**Novità in 1.0.1**
+- Il messaggio «Registrazione salvata» sparisce da solo dopo 3 secondi, così non si accavalla con gli altri.
+- Componenti interni aggiornati.
+
 **Novità in 1.0.0**
 - Al primo avvio Dixit chiede prima di scaricare i modelli (circa 9 GB), mostra velocità e tempo che manca e, se qualcosa va storto, spiega l'errore in italiano.
 - In Impostazioni › Registrazioni › Spazio su disco vedi quanto occupano le tue registrazioni, tra audio e trascrizioni.
