@@ -803,7 +803,8 @@ export function ModelSettingsModal({
   });
 
   return (
-    <div>
+    // min-w-0: as a grid item of DialogContent it would otherwise grow to its widest row.
+    <div className="min-w-0">
       <h3 className="mb-4 text-base font-semibold">{t('modelSettings')}</h3>
 
       <div className="space-y-4">

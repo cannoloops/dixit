@@ -68,13 +68,13 @@ export const t = makeT({
     summaryAlreadyDone: 'Il riassunto era già finito o partito',
     delete: 'Elimina',
     unknownError: 'Errore sconosciuto',
-    summaryTimeout: 'Il riassunto ha superato i 15 minuti. Riprova o controlla il modello scelto.',
+    summaryTimeout: 'Il riassunto ha superato un’ora. Riprova o controlla il modello scelto.',
     dialog: 'Finestra',
 
     // About
     aboutTitle: 'Informazioni su Dixit',
     version: 'Versione {version}',
-    aboutDescription: 'Registra e trascrive le tue riunioni in locale: audio e testo restano sul Mac.',
+    aboutDescription: 'Registra e trascrive le tue riunioni in locale: audio e testo restano sul computer.',
     checkUpdates: 'Cerca aggiornamenti',
     checking: 'Ricerca in corso…',
     upToDate: "Hai già l'ultima versione",
@@ -158,7 +158,7 @@ export const t = makeT({
     copy: 'Copia',
     copied: 'Copiato',
     copyUserId: 'Copia ID utente',
-    analyticsLocal: 'Riunioni, trascrizioni e registrazioni restano private, sul tuo Mac.',
+    analyticsLocal: 'Riunioni, trascrizioni e registrazioni restano private, sul tuo computer.',
     privacyPolicy: 'Informativa privacy',
     adTitle: 'Cosa raccolgono le statistiche',
     adPrivacyBody:
@@ -199,7 +199,7 @@ export const t = makeT({
     // Agents announcement
     agentsTitle: 'Novità: Dixit lavora con i tuoi agenti',
     agentsBody:
-      'Collega a Dixit il tuo agente (Claude, Codex, Antigravity e altri) e chiedigli cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video. Tutto resta su questo Mac.',
+      'Collega a Dixit il tuo agente (Claude, Codex, Antigravity e altri) e chiedigli cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video. Tutto resta su questo computer.',
     agentsLater: 'In Impostazioni › Automazione › Agenti, quando vuoi.',
     agentsEnable: 'Attiva e configura',
     agentsNotNow: 'Non ora',
@@ -275,13 +275,13 @@ export const t = makeT({
     summaryAlreadyDone: 'The summary had already finished or started',
     delete: 'Delete',
     unknownError: 'Unknown error',
-    summaryTimeout: 'The summary took longer than 15 minutes. Try again or check the selected model.',
+    summaryTimeout: 'The summary took longer than an hour. Try again or check the selected model.',
     dialog: 'Dialog',
 
     // About
     aboutTitle: 'About Dixit',
     version: 'Version {version}',
-    aboutDescription: 'Records and transcribes your meetings locally: audio and text stay on your Mac.',
+    aboutDescription: 'Records and transcribes your meetings locally: audio and text stay on your computer.',
     checkUpdates: 'Check for updates',
     checking: 'Checking…',
     upToDate: 'You have the latest version',
@@ -365,7 +365,7 @@ export const t = makeT({
     copy: 'Copy',
     copied: 'Copied',
     copyUserId: 'Copy user ID',
-    analyticsLocal: 'Meetings, transcripts and recordings stay private, on your Mac.',
+    analyticsLocal: 'Meetings, transcripts and recordings stay private, on your computer.',
     privacyPolicy: 'Privacy policy',
     adTitle: 'What analytics collects',
     adPrivacyBody:
@@ -406,7 +406,7 @@ export const t = makeT({
     // Agents announcement
     agentsTitle: 'New: Dixit works with your agents',
     agentsBody:
-      'Connect your agent (Claude, Codex, Antigravity and more) to Dixit and ask what was said in the current call, search past meetings, or have an audio or video file transcribed. Everything stays on this Mac.',
+      'Connect your agent (Claude, Codex, Antigravity and more) to Dixit and ask what was said in the current call, search past meetings, or have an audio or video file transcribed. Everything stays on this computer.',
     agentsLater: 'In Settings › Automation › Agents, whenever you like.',
     agentsEnable: 'Turn on and set up',
     agentsNotNow: 'Not now',
