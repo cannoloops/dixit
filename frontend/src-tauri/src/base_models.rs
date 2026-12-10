@@ -50,7 +50,8 @@ const MODELS: &[Model] = &[
     },
     Model {
         rel: "speaker/wespeaker_en_voxceleb_resnet34_LM.onnx",
-        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        // Pinned HF mirror: the sherpa-onnx GitHub release asset was replaced on 2026-12-07 (issue #43).
+        url: hf!("csukuangfj/speaker-embedding-models", "a8055d6daef723a6a4ecf4de233708575bf4994f", "wespeaker_en_voxceleb_resnet34_LM.onnx"),
         size: 26_530_550,
         sha256: "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
     },
