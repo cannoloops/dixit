@@ -1,3 +1,6 @@
+**Novità in 1.0.2**
+- Il download dei modelli al primo avvio non si blocca più sul modello dei parlanti («more data than expected»).
+
 **Novità in 1.0.1**
 - Il messaggio «Registrazione salvata» sparisce da solo dopo 3 secondi, così non si accavalla con gli altri.
 - Componenti interni aggiornati.
