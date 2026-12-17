@@ -1,3 +1,6 @@
+**Novità in 1.0.3**
+- Il download dei modelli al primo avvio non si ferma più sul modello della trascrizione live (errore 404).
+
 **Novità in 1.0.2**
 - Il download dei modelli al primo avvio non si blocca più sul modello dei parlanti («more data than expected»).
 

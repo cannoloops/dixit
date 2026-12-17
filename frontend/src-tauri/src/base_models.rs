@@ -26,25 +26,25 @@ macro_rules! hf {
 const MODELS: &[Model] = &[
     Model {
         rel: "parakeet/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx",
-        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce", "encoder-model.int8.onnx"),
+        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "96a516af41686ac16739edcdf3f3292d8cab5789", "encoder-model.int8.onnx"),
         size: 652_183_999,
         sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
     },
     Model {
         rel: "parakeet/parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx",
-        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce", "decoder_joint-model.int8.onnx"),
+        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "96a516af41686ac16739edcdf3f3292d8cab5789", "decoder_joint-model.int8.onnx"),
         size: 18_202_004,
         sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
     },
     Model {
         rel: "parakeet/parakeet-tdt-0.6b-v3-int8/nemo128.onnx",
-        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce", "nemo128.onnx"),
+        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "96a516af41686ac16739edcdf3f3292d8cab5789", "nemo128.onnx"),
         size: 139_764,
         sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
     },
     Model {
         rel: "parakeet/parakeet-tdt-0.6b-v3-int8/vocab.txt",
-        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce", "vocab.txt"),
+        url: hf!("istupakov/parakeet-tdt-0.6b-v3-onnx", "96a516af41686ac16739edcdf3f3292d8cab5789", "vocab.txt"),
         size: 93_939,
         sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
     },
