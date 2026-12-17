@@ -86,7 +86,7 @@ if $DRY_RUN; then
 fi
 
 echo "==> Commit di versione su develop e merge in main"
-git -C "$ROOT" commit -qam "chore: versione $VERSION"
+git -C "$ROOT" diff --quiet || git -C "$ROOT" commit -qam "chore: versione $VERSION"
 git -C "$ROOT" checkout -q main
 git -C "$ROOT" pull -q --ff-only origin main
 git -C "$ROOT" merge -q --no-ff develop -m "Merge branch 'develop': $VERSION"
