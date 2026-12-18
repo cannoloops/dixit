@@ -35,7 +35,7 @@ Va fatto una volta sola: gli aggiornamenti successivi arrivano da soli.
 
 ## Primo avvio
 
-1. Dixit scarica i modelli: circa 9 GB, da Hugging Face, con verifica dell'integrità. Parte quando premi **Scarica i modelli** e mostra velocità e tempo che manca. Se il download si interrompe, o se esci con **Esci da Dixit**, al prossimo avvio riparte da dove era arrivato.
+1. Dixit scarica i modelli: circa 9 GB sui Mac più potenti (M2 o successivo in versione Pro, Max o Ultra, con almeno 24 GB di RAM), circa 7,5 GB sugli altri, che ricevono una trascrizione definitiva più leggera e veloce (Whisper large-v3-turbo). Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Scarica i modelli** e mostra velocità e tempo che manca. Se il download si interrompe, o se esci con **Esci da Dixit**, al prossimo avvio riparte da dove era arrivato.
 2. Poi chiede tre permessi di macOS:
    - **Microfono:** per la tua voce;
    - **Registrazione schermo e audio di sistema:** per l'audio degli altri partecipanti;

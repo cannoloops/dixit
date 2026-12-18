@@ -45,7 +45,7 @@ Serve un Mac con Apple Silicon (M1 o successivo), macOS 14.4 o superiore, circa 
    ```bash
    xattr -dr com.apple.quarantine /Applications/Dixit.app
    ```
-3. Al primo avvio Dixit scarica i modelli (circa 9 GB, da Hugging Face, con verifica dell'integrità; se si interrompe riparte da dove era arrivato). Poi chiede tre permessi di macOS:
+3. Al primo avvio Dixit scarica i modelli (circa 9 GB, oppure 7,5 GB sui Mac meno potenti; da Hugging Face, con verifica dell'integrità; se si interrompe riparte da dove era arrivato). Poi chiede tre permessi di macOS:
    - **Microfono:** per la tua voce;
    - **Registrazione schermo e audio di sistema:** per l'audio degli altri partecipanti;
    - **Accessibilità:** per leggere i nomi dei partecipanti da Teams.
@@ -61,7 +61,7 @@ I modelli si scaricano al primo avvio e vanno bene così per quasi tutti. Solo c
 | Uso | Modello |
 |---|---|
 | Trascrizione live | Parakeet TDT 0.6B v3 |
-| Trascrizione definitiva | Whisper large-v3 |
+| Trascrizione definitiva | Whisper large-v3 (large-v3-turbo sui Mac meno potenti) |
 | Riconoscimento dei parlanti | wespeaker ResNet34 |
 | Riassunto | Gemma 4 E4B |
 | Ricerca per significato | EmbeddingGemma 300M |
