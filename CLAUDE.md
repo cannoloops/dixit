@@ -32,13 +32,14 @@ La configurazione di default è quella di Vito e non va cambiata senza motivo. I
 | Uso | Modello | File in `models/` |
 |---|---|---|
 | Trascrizione live | Parakeet TDT 0.6B v3 int8 (multilingue) | `parakeet/parakeet-tdt-0.6b-v3-int8/` |
-| Trascrizione definitiva | Whisper large-v3 | `ggml-large-v3.bin` |
+| Trascrizione definitiva | Whisper large-v3 (profilo completo) o large-v3-turbo (profilo leggero) | `ggml-large-v3.bin`, `ggml-large-v3-turbo.bin` |
 | Parlanti | wespeaker ResNet34 | `speaker/` |
 | Riassunto | Gemma 4 E4B Q4_K_M, motore interno `llama-helper` | `summary/gemma-4-E4B-it-Q4_K_M.gguf` |
 | Ricerca semantica | EmbeddingGemma 300M (ONNX, `ort`) | `embedding/embeddinggemma-300m/` |
 
 - **Dove li cerca l'app:** nella cartella modelli dei dati utente (`~/Library/Application Support/com.vitomanuguerra.trascrivi/models/`), poi nel pacchetto se ce n'è uno vecchio che li include (`src-tauri/src/bundled_models.rs`).
 - **Download al primo avvio:** `src-tauri/src/base_models.rs` elenca i file con revisione Hugging Face fissata, dimensione e SHA-256; riprende i `.part` interrotti. Per cambiare un modello di default aggiorna lì URL, dimensione e hash. Prova di rete: `cargo test --lib base_models_download_real -- --ignored`.
+- **Profili hardware:** `base_models::profile()` sceglie il profilo una volta per Mac. È «completo» (Whisper large-v3) solo con chip M2 o successivo in versione Pro, Max o Ultra e almeno 24 GB di RAM; in tutti gli altri casi è «leggero» (large-v3-turbo). Chi ha già `ggml-large-v3.bin` lo tiene. Il modello di riassunto è lo stesso per i due profili, finché una misura su un M3 o un M1 Pro non dirà il contrario. Il modello si cambia comunque da Modalità esperto.
 - **Perché Gemma 4 E4B:** confronto in `docs/confronto-modelli-riassunto.md`. Gemma 4 26B-A4B è migliore ma pesa 16 GB e usa circa 24 GB di RAM: è un'opzione esperto da scaricare, non il default. Qwen 3.5 4B è sconsigliato (inventa dati).
 - Gemma 4 a volte apre la risposta con un canale di pensiero vuoto: il client lo toglie (`strip_gemma4_thought`).
 

@@ -195,12 +195,12 @@ pub async fn complete_onboarding<R: Runtime>(
     if let Err(e) = SettingsRepository::save_transcript_config(
         pool,
         "localWhisper",
-        crate::config::DEFAULT_WHISPER_MODEL,
+        crate::config::default_whisper_model(),
     ).await {
         error!("Failed to save transcription model config: {}", e);
         return Err(format!("Failed to save transcription model config: {}", e));
     }
-    info!("Saved transcription model config: provider=localWhisper, model={}", crate::config::DEFAULT_WHISPER_MODEL);
+    info!("Saved transcription model config: provider=localWhisper, model={}", crate::config::default_whisper_model());
 
     // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
     let mut status = load_onboarding_status(&app)

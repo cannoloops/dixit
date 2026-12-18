@@ -74,18 +74,75 @@ const MODELS: &[Model] = &[
         sha256: "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47",
     },
     Model {
-        rel: "ggml-large-v3.bin",
-        url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3.bin"),
-        size: 3_095_033_483,
-        sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
-    },
-    Model {
         rel: "summary/gemma-4-E4B-it-Q4_K_M.gguf",
         url: hf!("unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3", "gemma-4-E4B-it-Q4_K_M.gguf"),
         size: 4_977_171_584,
         sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
     },
 ];
+
+/// Final-pass Whisper, one per profile (see `Profile`).
+const WHISPER_FULL: Model = Model {
+    rel: "ggml-large-v3.bin",
+    url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3.bin"),
+    size: 3_095_033_483,
+    sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+};
+const WHISPER_LIGHT: Model = Model {
+    rel: "ggml-large-v3-turbo.bin",
+    url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3-turbo.bin"),
+    size: 1_624_555_275,
+    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+};
+
+/// Which models this Mac gets by default. Full = Vito's setup; Light = Whisper large-v3-turbo
+/// for the final pass, which is several times faster on base chips and older Pro ones.
+/// ponytail: the summary model is the same on both (Gemma 4 E4B already runs on 16 GB Macs);
+/// switch Light to a smaller one only after `bench_summary_model` on an M3 or M1 Pro says so.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Profile {
+    Full,
+    Light,
+}
+
+/// Full only on M2 or later, Pro/Max/Ultra, with at least 24 GB of RAM. Anything else
+/// (M1 Pro, base M chips, Intel, unknown) is Light.
+pub fn profile_for(chip: &str, ram_gb: u64) -> Profile {
+    let rest = chip.trim().strip_prefix("Apple M").unwrap_or("");
+    let generation: u32 = rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
+    let pro = ["Pro", "Max", "Ultra"].iter().any(|t| rest.split_whitespace().any(|w| w == *t));
+    if generation >= 2 && pro && ram_gb >= 24 {
+        Profile::Full
+    } else {
+        Profile::Light
+    }
+}
+
+/// This Mac's profile, detected once (the hardware does not change).
+pub fn profile() -> Profile {
+    static P: std::sync::OnceLock<Profile> = std::sync::OnceLock::new();
+    *P.get_or_init(|| {
+        let chip = std::process::Command::new("sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let ram_gb = sys.total_memory() / (1024 * 1024 * 1024);
+        let p = profile_for(&chip, ram_gb);
+        log::info!("Hardware: {} / {} GB RAM -> model profile {:?}", chip.trim(), ram_gb, p);
+        p
+    })
+}
+
+/// Whisper model name for the final pass on this Mac's profile.
+pub fn whisper_model_for(p: Profile) -> &'static str {
+    match p {
+        Profile::Full => "large-v3",
+        Profile::Light => "large-v3-turbo",
+    }
+}
 
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 
@@ -116,7 +173,13 @@ fn present(root: &Path, m: &Model) -> bool {
 }
 
 fn missing(root: &Path) -> Vec<&'static Model> {
-    MODELS.iter().filter(|m| !present(root, m)).collect()
+    let mut todo: Vec<&'static Model> = MODELS.iter().filter(|m| !present(root, m)).collect();
+    // Who already has large-v3 keeps it: no extra download on a Light Mac.
+    let whisper = if profile() == Profile::Full { &WHISPER_FULL } else { &WHISPER_LIGHT };
+    if !present(root, &WHISPER_FULL) && !present(root, whisper) {
+        todo.push(whisper);
+    }
+    todo
 }
 
 /// Bytes still to download (0 = ready).
@@ -224,15 +287,33 @@ mod tests {
 
     #[test]
     fn models_are_unique_and_pinned() {
-        let mut rels: Vec<_> = MODELS.iter().map(|m| m.rel).collect();
+        let all: Vec<&Model> = MODELS.iter().chain([&WHISPER_FULL, &WHISPER_LIGHT]).collect();
+        let mut rels: Vec<_> = all.iter().map(|m| m.rel).collect();
         rels.sort();
         rels.dedup();
-        assert_eq!(rels.len(), MODELS.len());
-        for m in MODELS {
+        assert_eq!(rels.len(), all.len());
+        for m in all {
             assert_eq!(m.sha256.len(), 64, "{}", m.rel);
             assert!(!m.url.contains("/resolve/main/"), "{} not pinned", m.rel);
             assert!(m.url.starts_with("https://huggingface.co/") || m.url.starts_with("https://github.com/"), "{}", m.rel);
         }
+    }
+
+    #[test]
+    fn profile_follows_chip_and_ram() {
+        assert_eq!(profile_for("Apple M4 Pro", 48), Profile::Full);
+        assert_eq!(profile_for("Apple M2 Max", 32), Profile::Full);
+        assert_eq!(profile_for("Apple M3 Ultra\n", 96), Profile::Full);
+        assert_eq!(profile_for("Apple M4 Pro", 16), Profile::Light);
+        assert_eq!(profile_for("Apple M1 Pro", 32), Profile::Light);
+        assert_eq!(profile_for("Apple M1 Max", 64), Profile::Light);
+        assert_eq!(profile_for("Apple M3", 24), Profile::Light);
+        assert_eq!(profile_for("Apple M10 Pro", 32), Profile::Full);
+        assert_eq!(profile_for("Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz", 32), Profile::Light);
+        assert_eq!(profile_for("", 64), Profile::Light);
+        assert_eq!(whisper_model_for(Profile::Light), "large-v3-turbo");
+        assert_eq!(WHISPER_LIGHT.rel, format!("ggml-{}.bin", whisper_model_for(Profile::Light)));
+        assert_eq!(WHISPER_FULL.rel, format!("ggml-{}.bin", whisper_model_for(Profile::Full)));
     }
 
     /// Network: real download of the small models, resuming a partial file, then a corrupted one.
