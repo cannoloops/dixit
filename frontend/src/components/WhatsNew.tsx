@@ -9,7 +9,8 @@ import { parseReleaseNotes, notesToShow, ReleaseNotes } from '@/lib/releaseNotes
 import { t } from '@/i18n/shell';
 
 // ponytail: per-Mac flag in localStorage; if it gets wiped, the current version's news shows once more.
-const SEEN_KEY = 'dixit-notes-seen-version';
+export const NOTES_SEEN_KEY = 'dixit-notes-seen-version';
+const SEEN_KEY = NOTES_SEEN_KEY;
 const SHOW_EVENT = 'dixit-show-whats-new';
 
 const setSeen = (version: string) => {

@@ -698,6 +698,8 @@ pub fn run() {
             whisper_engine::commands::whisper_get_models_directory,
             base_models::base_models_missing_bytes,
             base_models::base_models_download,
+            base_models::model_tiers,
+            base_models::model_tier_set,
             whisper_engine::commands::whisper_download_model,
             whisper_engine::commands::whisper_cancel_download,
             whisper_engine::commands::whisper_delete_corrupted_model,

@@ -4,9 +4,9 @@
 /// Used across database initialization, import, and retranscription.
 
 /// Default Whisper model for the final pass when no preference is configured:
-/// large-v3 on powerful Macs, large-v3-turbo elsewhere (see `base_models::Profile`).
+/// the one of the tier recommended for this Mac (see `base_models::Tier`).
 pub fn default_whisper_model() -> &'static str {
-    crate::base_models::whisper_model_for(crate::base_models::profile())
+    crate::base_models::recommended_tier().whisper_model()
 }
 
 /// Default Parakeet model for transcription when no preference is configured.

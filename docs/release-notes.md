@@ -1,5 +1,7 @@
 **Novità in 1.0.4**
-- Sui Mac meno potenti (chip base, M1 Pro, meno di 24 GB di RAM) Dixit scarica una trascrizione definitiva più leggera e veloce (Whisper large-v3-turbo): circa 7,5 GB invece di 9. Chi ha già scaricato i modelli non deve fare niente.
+- Tre livelli per la trascrizione definitiva, Base, Medio e Alto: più veloce e leggera o più precisa. Li trovi in Impostazioni › Trascrizione, con quello consigliato per il tuo Mac.
+- Al primo avvio Dixit scarica il livello adatto al tuo Mac: sui Mac meno potenti la trascrizione definitiva arriva molto prima.
+- Se il livello che usi non è quello consigliato per il tuo Mac, Dixit te lo propone una volta, all'avvio.
 
 **Novità in 1.0.3**
 - Il download dei modelli al primo avvio non si ferma più sul modello della trascrizione live (errore 404).
