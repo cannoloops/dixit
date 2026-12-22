@@ -35,7 +35,7 @@ Va fatto una volta sola: gli aggiornamenti successivi arrivano da soli.
 
 ## Primo avvio
 
-1. Dixit scarica i modelli: circa 9 GB, da Hugging Face, con verifica dell'integrità. Parte quando premi **Scarica i modelli** e mostra velocità e tempo che manca. Se il download si interrompe, o se esci con **Esci da Dixit**, al prossimo avvio riparte da dove era arrivato.
+1. Dixit scarica i modelli del livello adatto al tuo Mac (vedi «Livello dei modelli» più sotto): da circa 6,5 GB per il livello Base a circa 9 GB per l'Alto. Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Scarica i modelli** e mostra velocità e tempo che manca. Se il download si interrompe, o se esci con **Esci da Dixit**, al prossimo avvio riparte da dove era arrivato.
 2. Poi chiede tre permessi di macOS:
    - **Microfono:** per la tua voce;
    - **Registrazione schermo e audio di sistema:** per l'audio degli altri partecipanti;
@@ -44,6 +44,20 @@ Va fatto una volta sola: gli aggiornamenti successivi arrivano da soli.
 
 Se un permesso è stato negato, attivalo da **Impostazioni di Sistema › Privacy e sicurezza** e riavvia Dixit.
 
+
+## Livello dei modelli
+
+In **Impostazioni › Trascrizione › Livello dei modelli** scegli quanto è precisa e quanto pesa la trascrizione definitiva, quella che Dixit scrive a fine riunione:
+
+| Livello | Com'è | Modello | Consigliato per |
+|---|---|---|---|
+| **Base** | La più veloce e leggera, un po' meno precisa | Whisper large-v3-turbo compresso, 0,6 GB | Mac con meno di 16 GB di RAM |
+| **Medio** | Veloce e precisa | Whisper large-v3-turbo, 1,6 GB | Gli altri Mac, compresi gli M1 Pro |
+| **Alto** | La più precisa, lenta sui Mac meno potenti | Whisper large-v3, 3,1 GB | M2 o successivi in versione Pro, Max o Ultra, con almeno 24 GB di RAM |
+
+Il live e il riassunto sono uguali per tutti i livelli. Accanto al livello adatto al tuo Mac c'è **Consigliato per questo Mac**. **Usa** scarica il modello se manca e lo rende quello della trascrizione definitiva dalla riunione successiva. Poi Dixit cancella il modello del livello precedente per liberare spazio; se torni a quel livello lo scarica di nuovo.
+
+Se il livello che usi non è quello consigliato, all'avvio Dixit te lo propone una sola volta: **Passa a …** cambia livello, **Tieni …** lascia tutto com'è. Puoi cambiare idea quando vuoi dalle Impostazioni.
 ## Registrare una riunione
 
 - **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra un banner con **Annulla**. Si ferma quando la call finisce.

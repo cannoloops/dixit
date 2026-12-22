@@ -3,9 +3,11 @@
 /// Centralized definitions for default models and settings.
 /// Used across database initialization, import, and retranscription.
 
-/// Default Whisper model for transcription when no preference is configured.
-/// This is the recommended balance of accuracy and speed.
-pub const DEFAULT_WHISPER_MODEL: &str = "large-v3";
+/// Default Whisper model for the final pass when no preference is configured:
+/// the one of the tier recommended for this Mac (see `base_models::Tier`).
+pub fn default_whisper_model() -> &'static str {
+    crate::base_models::recommended_tier().whisper_model()
+}
 
 /// Default Parakeet model for transcription when no preference is configured.
 /// This is the quantized version optimized for speed.

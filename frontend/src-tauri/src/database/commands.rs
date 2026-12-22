@@ -208,7 +208,7 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
     if let Err(e) = crate::database::repositories::setting::SettingsRepository::save_transcript_config(
         pool,
         "localWhisper",
-        crate::config::DEFAULT_WHISPER_MODEL,
+        crate::config::default_whisper_model(),
     ).await {
         error!("Failed to set default transcription model config: {}", e);
     }

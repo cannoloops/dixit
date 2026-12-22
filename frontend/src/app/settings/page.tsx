@@ -11,6 +11,7 @@ import { SummaryModelSettings } from '@/components/SummaryModelSettings';
 import { BetaSettings } from '@/components/BetaSettings';
 import { AutopilotSettings } from '@/components/AutopilotSettings';
 import { PermissionsSettings } from '@/components/PermissionsSettings';
+import { ModelTierSettings } from '@/components/ModelTier';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -97,7 +98,8 @@ function SettingsContent() {
           <TabsContent value="recording" className="mt-0">
             <RecordingSettings />
           </TabsContent>
-          <TabsContent value="transcription" className="mt-0">
+          <TabsContent value="transcription" className="mt-0 space-y-8">
+            <ModelTierSettings onChange={(model) => setTranscriptModelConfig({ provider: 'localWhisper', model, apiKey: null })} />
             <TranscriptSettings
               transcriptModelConfig={transcriptModelConfig}
               setTranscriptModelConfig={setTranscriptModelConfig}

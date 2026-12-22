@@ -74,18 +74,101 @@ const MODELS: &[Model] = &[
         sha256: "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47",
     },
     Model {
-        rel: "ggml-large-v3.bin",
-        url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3.bin"),
-        size: 3_095_033_483,
-        sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
-    },
-    Model {
         rel: "summary/gemma-4-E4B-it-Q4_K_M.gguf",
         url: hf!("unsloth/gemma-4-E4B-it-GGUF", "bfc15c382204943c3a8fff0c750b94ae2364d7a3", "gemma-4-E4B-it-Q4_K_M.gguf"),
         size: 4_977_171_584,
         sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
     },
 ];
+
+/// Final-pass Whisper, one per tier (see `Tier`).
+const WHISPER_HIGH: Model = Model {
+    rel: "ggml-large-v3.bin",
+    url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3.bin"),
+    size: 3_095_033_483,
+    sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+};
+const WHISPER_MEDIUM: Model = Model {
+    rel: "ggml-large-v3-turbo.bin",
+    url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3-turbo.bin"),
+    size: 1_624_555_275,
+    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+};
+const WHISPER_BASE: Model = Model {
+    rel: "ggml-large-v3-turbo-q5_0.bin",
+    url: hf!("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-large-v3-turbo-q5_0.bin"),
+    size: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
+
+/// Model tier, by speed and weight. It sets the final-pass Whisper; High = Vito's setup.
+/// ponytail: the summary model is the same on every tier (Gemma 4 E4B already runs on 16 GB
+/// Macs); give Base a smaller one only after `bench_summary_model` on an M3 or M1 Pro says so.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    Base,
+    Medium,
+    High,
+}
+
+const TIERS: [Tier; 3] = [Tier::Base, Tier::Medium, Tier::High];
+
+impl Tier {
+    fn whisper(self) -> &'static Model {
+        match self {
+            Tier::Base => &WHISPER_BASE,
+            Tier::Medium => &WHISPER_MEDIUM,
+            Tier::High => &WHISPER_HIGH,
+        }
+    }
+
+    /// Whisper model name, as in `config::WHISPER_MODEL_CATALOG`.
+    pub fn whisper_model(self) -> &'static str {
+        match self {
+            Tier::Base => "large-v3-turbo-q5_0",
+            Tier::Medium => "large-v3-turbo",
+            Tier::High => "large-v3",
+        }
+    }
+
+    fn of_whisper_model(model: &str) -> Option<Tier> {
+        TIERS.into_iter().find(|t| t.whisper_model() == model)
+    }
+}
+
+/// High only on M2 or later, Pro/Max/Ultra, with at least 24 GB of RAM (M1 Pro stays below).
+/// Medium from 16 GB, Base under that.
+pub fn tier_for(chip: &str, ram_gb: u64) -> Tier {
+    let rest = chip.trim().strip_prefix("Apple M").unwrap_or("");
+    let generation: u32 = rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
+    let pro = ["Pro", "Max", "Ultra"].iter().any(|t| rest.split_whitespace().any(|w| w == *t));
+    if generation >= 2 && pro && ram_gb >= 24 {
+        Tier::High
+    } else if ram_gb >= 16 {
+        Tier::Medium
+    } else {
+        Tier::Base
+    }
+}
+
+/// The tier recommended for this Mac, detected once (the hardware does not change).
+pub fn recommended_tier() -> Tier {
+    static T: std::sync::OnceLock<Tier> = std::sync::OnceLock::new();
+    *T.get_or_init(|| {
+        let chip = std::process::Command::new("sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        let ram_gb = sys.total_memory() / (1024 * 1024 * 1024);
+        let t = tier_for(&chip, ram_gb);
+        log::info!("Hardware: {} / {} GB RAM -> recommended model tier {:?}", chip.trim(), ram_gb, t);
+        t
+    })
+}
 
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 
@@ -116,7 +199,12 @@ fn present(root: &Path, m: &Model) -> bool {
 }
 
 fn missing(root: &Path) -> Vec<&'static Model> {
-    MODELS.iter().filter(|m| !present(root, m)).collect()
+    let mut todo: Vec<&'static Model> = MODELS.iter().filter(|m| !present(root, m)).collect();
+    // Any tier's Whisper is enough to start; the one-off prompt suggests the right tier later.
+    if !TIERS.iter().any(|t| present(root, t.whisper())) {
+        todo.push(recommended_tier().whisper());
+    }
+    todo
 }
 
 /// Bytes still to download (0 = ready).
@@ -156,6 +244,111 @@ async fn download_all<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> anyhow::R
         done += m.size;
     }
     let _ = app.emit("base-models-progress", Progress { downloaded_bytes: total, total_bytes: total });
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TierInfo {
+    tier: Tier,
+    whisper_model: &'static str,
+    /// Size of the tier's Whisper file; 0 left to download when it is already on disk.
+    whisper_bytes: u64,
+    download_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TiersState {
+    recommended: Tier,
+    /// None = a model outside the tiers (expert mode or an external service).
+    current: Option<Tier>,
+    tiers: Vec<TierInfo>,
+}
+
+async fn current_tier(state: &crate::state::AppState) -> Option<Tier> {
+    let config = crate::database::repositories::setting::SettingsRepository::get_transcript_config(state.db_manager.pool())
+        .await
+        .ok()
+        .flatten()?;
+    if config.provider != "localWhisper" {
+        return None;
+    }
+    Tier::of_whisper_model(&config.model)
+}
+
+/// Tiers for Settings › Trascrizione and the one-off prompt.
+#[tauri::command]
+pub async fn model_tiers<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, crate::state::AppState>,
+) -> Result<TiersState, String> {
+    let root = models_root(&app)?;
+    Ok(TiersState {
+        recommended: recommended_tier(),
+        current: current_tier(&state).await,
+        tiers: TIERS
+            .iter()
+            .map(|&t| TierInfo {
+                tier: t,
+                whisper_model: t.whisper_model(),
+                whisper_bytes: t.whisper().size,
+                download_bytes: if present(&root, t.whisper()) { 0 } else { t.whisper().size },
+            })
+            .collect(),
+    })
+}
+
+/// Switches tier: downloads its Whisper if missing (emits `model-tier-progress`), makes it the
+/// final-pass model, then deletes the other tiers' Whisper files from the user dir (they can be
+/// downloaded again).
+#[tauri::command]
+pub async fn model_tier_set<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, crate::state::AppState>,
+    tier: Tier,
+) -> Result<(), String> {
+    if DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Err("Download already in progress".into());
+    }
+    let result = set_tier(&app, &state, tier).await.map_err(|e| format!("{e:#}"));
+    DOWNLOADING.store(false, Ordering::SeqCst);
+    result
+}
+
+async fn set_tier<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &crate::state::AppState,
+    tier: Tier,
+) -> anyhow::Result<()> {
+    let root = models_root(app).map_err(anyhow::Error::msg)?;
+    let m = tier.whisper();
+    if !present(&root, m) {
+        let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build()?;
+        let mut last_emit = Instant::now();
+        download_one(&client, &root.join(m.rel), m, |n| {
+            if last_emit.elapsed() >= Duration::from_millis(250) {
+                last_emit = Instant::now();
+                let _ = app.emit("model-tier-progress", Progress { downloaded_bytes: n, total_bytes: m.size });
+            }
+        })
+        .await?;
+    }
+    crate::database::repositories::setting::SettingsRepository::save_transcript_config(
+        state.db_manager.pool(),
+        "localWhisper",
+        tier.whisper_model(),
+    )
+    .await?;
+    log::info!("Model tier set to {:?} ({})", tier, tier.whisper_model());
+    // The loaded model stays in memory; the next final pass loads the new one.
+    for other in TIERS.iter().filter(|&&t| t != tier) {
+        let path = root.join(other.whisper().rel);
+        if path.exists() {
+            tokio::fs::remove_file(&path).await?;
+            log::info!("Deleted {}", path.display());
+        }
+    }
     Ok(())
 }
 
@@ -224,15 +417,44 @@ mod tests {
 
     #[test]
     fn models_are_unique_and_pinned() {
-        let mut rels: Vec<_> = MODELS.iter().map(|m| m.rel).collect();
+        let all: Vec<&Model> = MODELS.iter().chain(TIERS.iter().map(|t| t.whisper())).collect();
+        let mut rels: Vec<_> = all.iter().map(|m| m.rel).collect();
         rels.sort();
         rels.dedup();
-        assert_eq!(rels.len(), MODELS.len());
-        for m in MODELS {
+        assert_eq!(rels.len(), all.len());
+        for m in all {
             assert_eq!(m.sha256.len(), 64, "{}", m.rel);
             assert!(!m.url.contains("/resolve/main/"), "{} not pinned", m.rel);
             assert!(m.url.starts_with("https://huggingface.co/") || m.url.starts_with("https://github.com/"), "{}", m.rel);
         }
+    }
+
+    #[test]
+    fn tier_follows_chip_and_ram() {
+        assert_eq!(tier_for("Apple M4 Pro", 48), Tier::High);
+        assert_eq!(tier_for("Apple M2 Max", 32), Tier::High);
+        assert_eq!(tier_for("Apple M3 Ultra\n", 96), Tier::High);
+        assert_eq!(tier_for("Apple M10 Pro", 32), Tier::High);
+        assert_eq!(tier_for("Apple M4 Pro", 16), Tier::Medium);
+        assert_eq!(tier_for("Apple M1 Pro", 32), Tier::Medium);
+        assert_eq!(tier_for("Apple M1 Max", 64), Tier::Medium);
+        assert_eq!(tier_for("Apple M3", 24), Tier::Medium);
+        assert_eq!(tier_for("Apple M3", 16), Tier::Medium);
+        assert_eq!(tier_for("Apple M3", 8), Tier::Base);
+        assert_eq!(tier_for("Apple M1", 8), Tier::Base);
+        assert_eq!(tier_for("Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz", 32), Tier::Medium);
+        assert_eq!(tier_for("", 8), Tier::Base);
+    }
+
+    #[test]
+    fn tiers_match_the_whisper_catalog() {
+        for t in TIERS {
+            let entry = crate::config::WHISPER_MODEL_CATALOG.iter().find(|e| e.0 == t.whisper_model()).unwrap();
+            assert_eq!(entry.1, t.whisper().rel);
+            assert_eq!(Tier::of_whisper_model(t.whisper_model()), Some(t));
+        }
+        assert_eq!(Tier::of_whisper_model("small"), None);
+        assert_eq!(serde_json::to_string(&Tier::Medium).unwrap(), "\"medium\"");
     }
 
     /// Network: real download of the small models, resuming a partial file, then a corrupted one.

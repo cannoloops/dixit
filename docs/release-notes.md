@@ -1,3 +1,8 @@
+**Novità in 1.0.4**
+- Tre livelli per la trascrizione definitiva, Base, Medio e Alto: più veloce e leggera o più precisa. Li trovi in Impostazioni › Trascrizione, con quello consigliato per il tuo Mac.
+- Al primo avvio Dixit scarica il livello adatto al tuo Mac: sui Mac meno potenti la trascrizione definitiva arriva molto prima.
+- Se il livello che usi non è quello consigliato per il tuo Mac, Dixit te lo propone una volta, all'avvio.
+
 **Novità in 1.0.3**
 - Il download dei modelli al primo avvio non si ferma più sul modello della trascrizione live (errore 404).
 

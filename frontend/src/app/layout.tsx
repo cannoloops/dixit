@@ -26,6 +26,7 @@ import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgr
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { AgentsAnnouncement } from '@/components/AgentsAnnouncement'
 import { WhatsNew, markWhatsNewSeen } from '@/components/WhatsNew'
+import { ModelTierPrompt } from '@/components/ModelTier'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
 import { ImportAudioDialog, ImportDropOverlay } from '@/components/ImportAudio'
 import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
@@ -276,6 +277,7 @@ export default function RootLayout({
                                 )}
                                 {!showOnboarding && <AgentsAnnouncement />}
                                 {!showOnboarding && <WhatsNew />}
+                                {!showOnboarding && <ModelTierPrompt />}
                               </BaseModelsGate>
                               {/* Import audio overlay and dialog */}
                               <ImportDropOverlay visible={showDropOverlay} />
