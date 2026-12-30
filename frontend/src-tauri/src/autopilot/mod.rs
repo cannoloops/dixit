@@ -165,19 +165,25 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                         identity = blocking(move || probe::call_window_title(p)).await.flatten().map(|t| (p, t));
                     }
                     match start(&app, p).await {
-                        Ok(()) if PENDING_CANCEL.swap(false, Ordering::SeqCst) => {
+                        Ok(false) => {} // adopted by a manual start meanwhile, as in the arm above
+                        Ok(true) if PENDING_CANCEL.swap(false, Ordering::SeqCst) => {
                             log::info!("Autopilot: honouring an Annulla pressed during start");
                             if let Err(e) = cancel(&app).await {
-                                log::error!("Pending cancel failed: {e}");
+                                log::error!("Pending cancel failed: {e}"); // cancel told the user
                             }
                             tracker.manual_stop();
                         }
-                        Ok(()) => seen_recording = true,
+                        Ok(true) => seen_recording = true,
                         Err(e) => {
                             log::error!("Autopilot: recording did not start: {e}");
-                            notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
-                            // Don't retry every 2 s for the rest of this call.
-                            tracker.manual_stop();
+                            // A couple of spaced retries (a device still connecting), then the
+                            // call is given up and the user told: not every 2 s for the whole call.
+                            if PENDING_CANCEL.swap(false, Ordering::SeqCst) {
+                                // «Annulla» pressed during this start: no retry, the user said no.
+                                tracker.manual_stop();
+                            } else if tracker.start_failed(Instant::now()) {
+                                notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
+                            }
                         }
                     }
                     last_identity_check = Instant::now();
@@ -198,6 +204,26 @@ fn end_session() -> Option<Session> {
     SESSION.lock().unwrap().take()
 }
 
+/// Makes `session` the current one unless there already is one: the automatic start and a manual
+/// «Avvia» can both reach this point for the same call, and the second must not replace the first.
+fn register_session(session: Session) -> bool {
+    let mut current = SESSION.lock().unwrap();
+    if current.is_some() {
+        return false;
+    }
+    *current = Some(session);
+    true
+}
+
+/// Ends the session only if it is still the one with this id: a start that failed must not take
+/// away the session of the start that won.
+fn end_session_if(id: u64) {
+    let mut current = SESSION.lock().unwrap();
+    if current.as_ref().is_some_and(|s| s.id == id) {
+        *current = None;
+    }
+}
+
 /// Ends the session; stops (and saves) the recording only if it actually started.
 fn stop_session<R: Runtime>(app: &AppHandle<R>, recording_started: bool) {
     end_session();
@@ -209,7 +235,8 @@ fn stop_session<R: Runtime>(app: &AppHandle<R>, recording_started: bool) {
 }
 
 /// Starts the recording from Rust (no page navigation, so unsaved edits in the UI survive).
-async fn start<R: Runtime>(app: &AppHandle<R>, platform: Platform) -> Result<(), String> {
+/// `Ok(false)`: a manual «Avvia» took this call while the title was being read; it is its session.
+async fn start<R: Runtime>(app: &AppHandle<R>, platform: Platform) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     let raw = blocking(move || probe::title_for(platform)).await.flatten();
     #[cfg(not(target_os = "macos"))]
@@ -218,7 +245,9 @@ async fn start<R: Runtime>(app: &AppHandle<R>, platform: Platform) -> Result<(),
     log::info!("Autopilot: {} call detected, starting '{}'", platform.label(), title);
 
     let id = NEXT_SESSION_ID.fetch_add(1, Ordering::SeqCst);
-    *SESSION.lock().unwrap() = Some(Session { id, platform, title: title.clone(), started: Instant::now() });
+    if !register_session(Session { id, platform, title: title.clone(), started: Instant::now() }) {
+        return Ok(false);
+    }
     *CANCELLED_FOLDER.lock().unwrap() = None;
     PENDING_CANCEL.store(false, Ordering::SeqCst);
 
@@ -227,7 +256,7 @@ async fn start<R: Runtime>(app: &AppHandle<R>, platform: Platform) -> Result<(),
     banner::show(app, &title, offers_teams_transcription(app, platform));
     if let Err(e) = crate::audio::recording_commands::start_recording_with_meeting_name(app.clone(), Some(title.clone())).await {
         banner::close(app);
-        end_session();
+        end_session_if(id);
         return Err(e);
     }
     match platform {
@@ -236,7 +265,7 @@ async fn start<R: Runtime>(app: &AppHandle<R>, platform: Platform) -> Result<(),
         Platform::Zoom => {}
     }
     let _ = app.emit("autopilot-session", serde_json::json!({ "platform": platform, "title": title }));
-    Ok(())
+    Ok(true)
 }
 
 /// "Avvia registrazione" during a call: the recording becomes that call's session (call title,
@@ -250,14 +279,17 @@ pub async fn adopt_call() -> Option<Session> {
         }
         let (platform, raw) = blocking(|| {
             let obs = probe::observe(None);
-            obs.mic.or(obs.window).map(|p| (p, probe::title_for(p)))
+            tracker::adoptable(&obs).map(|p| (p, probe::title_for(p)))
         })
         .await
         .flatten()?;
         let id = NEXT_SESSION_ID.fetch_add(1, Ordering::SeqCst);
         let session = Session { id, platform, title: session_title(raw, platform), started: Instant::now() };
+        // Checked again: the probe above is slow, the automatic start may have got here first.
+        if !register_session(session.clone()) {
+            return None;
+        }
         log::info!("Autopilot: manual start during a {} call, recording '{}'", platform.label(), session.title);
-        *SESSION.lock().unwrap() = Some(session.clone());
         Some(session)
     }
     #[cfg(not(target_os = "macos"))]
@@ -267,7 +299,7 @@ pub async fn adopt_call() -> Option<Session> {
 /// After the adopted recording's start: hand it to the loop and Teams, or forget it if it failed.
 pub fn finish_adopt<R: Runtime>(app: &AppHandle<R>, session: Session, started: bool) {
     if !started {
-        end_session();
+        end_session_if(session.id);
         return;
     }
     *ADOPTED.lock().unwrap() = Some(session.platform);
@@ -325,13 +357,34 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     log::info!("Cancelling recording, folder {:?}", folder);
     if let Err(e) = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await {
         // Not stopped by this call (another stop is saving it): it is not a cancelled recording.
+        // The banner is already closed (it goes at the click, the stop takes seconds): say it.
         *CANCELLED_FOLDER.lock().unwrap() = None;
+        notify(
+            app,
+            crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
+            crate::i18n::tr(
+                "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
+                "It was already being saved: you will find it among the meetings and can delete it there.",
+            ),
+        );
         return Err(e);
     }
     end_session();
+    // To the Trash, not deleted: «Annulla» is one click, at any minute of the call, with no
+    // confirmation. If the Trash refuses it the folder stays where it is.
     if let Some(folder) = folder {
-        if let Err(e) = std::fs::remove_dir_all(&folder) {
-            log::warn!("Could not delete cancelled meeting folder {}: {e}", folder.display());
+        if let Err(e) = crate::meeting_folder::move_to_trash(&folder) {
+            log::warn!("Cancelled meeting folder {} not moved to the Trash: {e}", folder.display());
+            let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            notify(
+                app,
+                crate::i18n::tr("Registrazione annullata, cartella non rimossa", "Recording cancelled, folder not removed"),
+                &if crate::i18n::it() {
+                    format!("«{name}» è rimasta in Documenti › Dixit.")
+                } else {
+                    format!("\"{name}\" is still in Documents › Dixit.")
+                },
+            );
         }
     }
     app.emit("recording-cancelled", ()).map_err(|e| e.to_string())?;
@@ -378,6 +431,18 @@ pub async fn autopilot_request_accessibility(prompt: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_start_that_loses_neither_replaces_nor_ends_the_session_of_the_winner() {
+        let session = |id| Session { id, platform: Platform::Teams, title: "Call".into(), started: Instant::now() };
+        end_session();
+        assert!(register_session(session(1)), "the automatic start");
+        assert!(!register_session(session(2)), "«Avvia» by hand a moment later");
+        end_session_if(2); // the loser cleans up after itself
+        assert_eq!(current_session().map(|s| s.id), Some(1));
+        end_session_if(1);
+        assert!(current_session().is_none());
+    }
 
     #[test]
     fn session_title_is_bounded_and_has_fallback() {

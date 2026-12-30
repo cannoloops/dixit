@@ -340,13 +340,18 @@ impl RecordingManager {
 
     /// Stop streams and force immediate pipeline flush to process all accumulated audio
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
+        const STOP_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
         info!("🚀 Stopping recording streams with IMMEDIATE pipeline flush");
 
         // CRITICAL: Stop device monitor FIRST to prevent continuous WASAPI polling on Windows
         // This fixes the slow shutdown issue where device enumeration runs for 90+ seconds
+        // Each wait has a limit of its own: one that hangs must not keep the microphone open
+        // (the steps below still run) nor hold the save that follows the stop.
         if let Some(ref mut monitor) = self.device_monitor {
             info!("Stopping device monitor first...");
-            monitor.stop_monitoring().await;
+            if tokio::time::timeout(STOP_WAIT_LIMIT, monitor.stop_monitoring()).await.is_err() {
+                warn!("Device monitor not stopped within {:?}, going on", STOP_WAIT_LIMIT);
+            }
         }
 
         // Stop recording state first - this clears device references
@@ -359,8 +364,10 @@ impl RecordingManager {
 
         // CRITICAL: Force pipeline to flush ALL accumulated audio before stopping
         debug!("💨 Forcing pipeline to flush accumulated audio immediately");
-        if let Err(e) = self.pipeline_manager.force_flush_and_stop().await {
-            error!("Error during force flush: {}", e);
+        match tokio::time::timeout(STOP_WAIT_LIMIT, self.pipeline_manager.force_flush_and_stop()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => error!("Error during force flush: {}", e),
+            Err(_) => warn!("Pipeline not flushed within {:?}, going on", STOP_WAIT_LIMIT),
         }
 
         // CRITICAL: Full cleanup to release all Arc references and resources
@@ -528,6 +535,10 @@ impl RecordingManager {
     }
 
     /// Add a structured transcript segment to be saved later
+    pub fn transcript_sink(&self) -> super::recording_saver::TranscriptSink {
+        self.recording_saver.transcript_sink()
+    }
+
     pub fn add_transcript_segment(&self, segment: super::recording_saver::TranscriptSegment) {
         self.recording_saver.add_transcript_segment(segment);
     }
