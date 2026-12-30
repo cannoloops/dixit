@@ -264,7 +264,7 @@ fn is_table_separator(row: &str) -> bool {
 /// Makes every block of `| … |` rows a real Markdown table: the model often leaves out the
 /// `| --- |` row (then the app shows the pipes as text) and sometimes the header row too.
 /// - separator there but with the wrong number of columns: rewritten;
-/// - no separator and a first row all in bold: that row is the header;
+/// - no separator and a first row all in bold, followed by rows that are not: that row is the header;
 /// - no separator and a first row of data: the header is the one the template declares for the
 ///   section (English: used before the translation), else an empty one. Data never becomes a header.
 /// ponytail: rows are split on every `|`, escaped ones included, and code fences are not skipped.
@@ -293,7 +293,9 @@ pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> Stri
             continue;
         }
         let rows = block.iter().filter(|row| !is_table_separator(row)).map(|row| row.to_string());
-        if first.iter().all(|c| c.len() > 4 && c.starts_with("**") && c.ends_with("**")) {
+        // The model also writes whole rows of data in bold: a header is a bold row followed by one that is not.
+        let all_bold = |row: &str| table_cells(row).iter().all(|c| c.len() > 4 && c.starts_with("**") && c.ends_with("**"));
+        if all_bold(block[0]) && block[1..].iter().any(|row| !is_table_separator(row) && !all_bold(row)) {
             out.push(block[0].to_string());
             out.push(separator(first.len()));
             out.extend(rows.skip(1));
@@ -817,6 +819,8 @@ mod tests {
             "**Activity Status**\n\n| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |\n| **Portale ordini** | In progress | 80% |\n| **Fatture** | Done | Not stated |\n\n**Next Steps**\n\n| **Who** | **What** | **By when** |\n| --- | --- | --- |\n| Rossi | Stima | Not stated |\n"
         );
         assert_eq!(repair_tables(&repaired, Some(&template)), repaired);
+        // A lone row all in bold is data too (seen in saved summaries).
+        assert_eq!(repair_tables("| **Rossi** | **Scrivere a Bianchi** |", None), "|  |  |\n| --- | --- |\n| **Rossi** | **Scrivere a Bianchi** |");
         // No template (saved summaries, translated text): an empty header.
         assert_eq!(repair_tables("**Stato**\n\n| **Portale** | In corso |\n", None), "**Stato**\n\n|  |  |\n| --- | --- |\n| **Portale** | In corso |\n");
     }
