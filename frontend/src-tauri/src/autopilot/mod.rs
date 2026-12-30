@@ -250,7 +250,7 @@ pub async fn adopt_call() -> Option<Session> {
         }
         let (platform, raw) = blocking(|| {
             let obs = probe::observe(None);
-            obs.mic.or(obs.window).map(|p| (p, probe::title_for(p)))
+            tracker::adoptable(&obs).map(|p| (p, probe::title_for(p)))
         })
         .await
         .flatten()?;

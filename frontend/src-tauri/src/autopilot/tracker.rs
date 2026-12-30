@@ -36,6 +36,13 @@ pub struct Observation {
 // absences together are the end. Short enough to split a call-back from the same person.
 const CONFIRMED_END: Duration = Duration::from_secs(10);
 
+/// The call a hand-started recording belongs to: only one holding the microphone. A meeting
+/// window alone (a Meet tab left open) is not a call in progress: adopted, an in-person meeting
+/// was stopped by the autopilot 45 seconds after that tab went out of sight.
+pub fn adoptable(obs: &Observation) -> Option<Platform> {
+    obs.mic
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Start(Platform),
@@ -181,6 +188,13 @@ mod tests {
                     .map(|a| (t, a))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_manual_recording_is_adopted_only_by_a_call_holding_the_mic() {
+        assert_eq!(adoptable(&MIC_TEAMS), Some(Platform::Teams));
+        assert_eq!(adoptable(&WINDOW_TEAMS), None);
+        assert_eq!(adoptable(&NOTHING), None);
     }
 
     #[test]
