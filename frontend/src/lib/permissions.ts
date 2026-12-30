@@ -12,11 +12,12 @@ export interface PermissionsStatus {
 export const readPermissions = () => invoke<PermissionsStatus>('permissions_status');
 
 /**
- * State of system audio right after its macOS prompt. Its status comes from a private API: where it
- * can't answer, the trigger's result is all there is.
+ * State of system audio after asking. Its status comes from a private API: where it can't answer,
+ * the first click leaves "not asked" (the macOS prompt may still be open) and only a second one
+ * takes the trigger's result.
  */
-export const systemAudioAfterPrompt = (real: PermissionState, triggered: boolean): PermissionState =>
-  real !== 'not_determined' ? real : triggered ? 'authorized' : 'denied';
+export const systemAudioAfterPrompt = (real: PermissionState, triggered: boolean, askedBefore: boolean): PermissionState =>
+  real !== 'not_determined' || !askedBefore ? real : triggered ? 'authorized' : 'denied';
 
 /** What the live view can record. A permission not asked yet is not a problem: recording asks for it. */
 export function audioAccess(devices: { device_type: 'Input' | 'Output' }[], status: PermissionsStatus) {

@@ -53,7 +53,9 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
     setRate(null);
     try {
       await invoke('base_models_download');
-      setMissing(await invoke<number>('base_models_missing_bytes'));
+      const left = await invoke<number>('base_models_missing_bytes');
+      if (left === 0) try { localStorage.removeItem(STARTED_KEY); } catch {}
+      setMissing(left);
     } catch (e) {
       if (!String(e).includes('already in progress')) setError(String(e));
     }

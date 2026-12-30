@@ -11,8 +11,9 @@ test('a denied permission is missing even if the device is there', () => {
   expect(audioAccess([], status)).toEqual({ hasMicrophone: false, hasSystemAudio: false });
 });
 
-test('system audio trusts macOS first, the trigger only when macOS cannot answer', () => {
-  expect(systemAudioAfterPrompt('denied', true)).toBe('denied');
-  expect(systemAudioAfterPrompt('not_determined', true)).toBe('authorized');
-  expect(systemAudioAfterPrompt('not_determined', false)).toBe('denied');
+test('system audio trusts macOS first, the trigger only on a second ask it cannot answer', () => {
+  expect(systemAudioAfterPrompt('denied', true, true)).toBe('denied');
+  expect(systemAudioAfterPrompt('not_determined', true, false)).toBe('not_determined');
+  expect(systemAudioAfterPrompt('not_determined', true, true)).toBe('authorized');
+  expect(systemAudioAfterPrompt('not_determined', false, true)).toBe('denied');
 });

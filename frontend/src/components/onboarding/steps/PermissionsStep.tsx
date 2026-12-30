@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Mic, Volume2, Accessibility } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,6 +17,7 @@ export function PermissionsStep() {
   const { setPermissionStatus, setPermissionsSkipped, permissions, completeOnboarding } = useOnboarding();
   const [pending, setPending] = useState<'microphone' | 'systemAudio' | null>(null);
   const [finishing, setFinishing] = useState(false);
+  const askedSystemAudio = useRef(false);
   // Trascrivi: Accessibility (Teams window reading) and the user's speaker name
   const [accessibility, setAccessibility] = useState<PermissionStatus>('not_determined');
   const [displayName, setDisplayName] = useState('');
@@ -115,7 +116,8 @@ export function PermissionsStep() {
       console.log('[PermissionsStep] Triggering Audio Capture permission...');
       const triggered = await invoke<boolean>('trigger_system_audio_permission_command');
       const real = (await readPermissions()).system_audio;
-      setPermissionStatus('systemAudio', systemAudioAfterPrompt(real, triggered));
+      setPermissionStatus('systemAudio', systemAudioAfterPrompt(real, triggered, askedSystemAudio.current));
+      askedSystemAudio.current = true;
     } catch (err) {
       console.error('[PermissionsStep] Failed to request system audio permission:', err);
       setPermissionStatus('systemAudio', 'denied');
