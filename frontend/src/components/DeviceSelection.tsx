@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { RefreshCw } from 'lucide-react';
 import { AudioLevelMeter, CompactAudioLevelMeter } from './AudioLevelMeter';
-import { AudioBackendSelector } from './AudioBackendSelector';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/molecules/form-components/setting-row';
@@ -377,9 +376,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           </SelectContent>
         </Select>
       </SettingRow>
-
-      {/* Backend Selection - available on all platforms */}
-      {!disabled && <AudioBackendSelector disabled={disabled} />}
     </div>
   );
 }
