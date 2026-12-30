@@ -119,6 +119,20 @@ pub fn mic_platform(users: &[AppKind], meet_window: bool, session: Option<Platfo
     }
 }
 
+/// Which platform shows a call window while nobody holds the mic. The session's own comes first:
+/// a Zoom window or a Meet tab left open must not hide the Teams call being recorded (and the
+/// other way round), or the tracker would see that call as gone.
+pub fn window_platform(zoom: bool, meet: bool, teams: bool, session: Option<Platform>) -> Option<Platform> {
+    let shown = |p| match p {
+        Platform::Zoom => zoom,
+        Platform::Meet => meet,
+        Platform::Teams => teams,
+    };
+    session
+        .filter(|p| shown(*p))
+        .or_else(|| [Platform::Zoom, Platform::Meet, Platform::Teams].into_iter().find(|p| shown(*p)))
+}
+
 /// Meeting title from a window title, or None when the title is generic.
 pub fn meeting_title(platform: Platform, window_title: &str) -> Option<String> {
     let title = match platform {
@@ -321,5 +335,11 @@ mod tests {
         // Meet session running, user switched to another tab: still Meet.
         assert_eq!(mic_platform(&[browser], false, Some(Platform::Meet)), Some(Platform::Meet));
         assert_eq!(mic_platform(&[], false, Some(Platform::Meet)), None);
+
+        // No mic: the window of the session's platform is the one that counts.
+        assert_eq!(window_platform(true, true, true, Some(Platform::Teams)), Some(Platform::Teams));
+        assert_eq!(window_platform(true, true, false, Some(Platform::Teams)), Some(Platform::Zoom));
+        assert_eq!(window_platform(false, true, false, None), Some(Platform::Meet));
+        assert_eq!(window_platform(false, false, false, Some(Platform::Meet)), None);
     }
 }

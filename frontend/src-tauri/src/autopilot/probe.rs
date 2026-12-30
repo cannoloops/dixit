@@ -99,14 +99,9 @@ pub fn observe(session: Option<Platform>) -> Observation {
     // only when its call controls are visible.
     let window = if mic.is_some() {
         mic
-    } else if window_titles(ZOOM_BUNDLE).iter().any(|t| platform::is_zoom_meeting_window(t)) {
-        Some(Platform::Zoom)
-    } else if meet_window {
-        Some(Platform::Meet)
-    } else if session.is_some() && teams_call_window() {
-        Some(Platform::Teams)
     } else {
-        None
+        let zoom = window_titles(ZOOM_BUNDLE).iter().any(|t| platform::is_zoom_meeting_window(t));
+        platform::window_platform(zoom, meet_window, session.is_some() && teams_call_window(), session)
     };
     // Only Accessibility makes "no call controls" a fact rather than a failed look.
     let call_ended =

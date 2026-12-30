@@ -67,6 +67,10 @@ pub struct CallTracker {
     /// Automatic starts failed in a row for this call, and when the next one may be tried.
     failed_starts: u32,
     retry_at: Option<Instant>,
+    /// The platform of the call being followed (the session's, then the suppressed one's) until
+    /// that call is gone: only its mic and its window keep it alive. A Meet tab or a Zoom
+    /// window left open kept a Teams session recording for hours.
+    watching: Option<Platform>,
 }
 
 /// An automatic start that fails (headphones still connecting) is tried this many times in all,
@@ -76,7 +80,7 @@ const START_RETRY: Duration = Duration::from_secs(10);
 
 impl CallTracker {
     pub fn new(start_after: Duration, stop_after: Duration) -> Self {
-        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false, failed_starts: 0, retry_at: None }
+        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false, failed_starts: 0, retry_at: None, watching: None }
     }
 
     pub fn is_auto_session(&self) -> bool {
@@ -99,6 +103,7 @@ impl CallTracker {
         self.suppressed = false;
         self.failed_starts = 0;
         self.retry_at = None;
+        self.watching = None;
         let stop = self.session.take().map(|_| Action::Stop);
         self.expecting_stop |= stop.is_some();
         stop
@@ -108,6 +113,7 @@ impl CallTracker {
     /// like an auto-started one.
     pub fn adopt(&mut self, p: Platform) {
         self.session = Some(p);
+        self.watching = Some(p);
         self.suppressed = false;
         self.expecting_stop = false;
     }
@@ -147,7 +153,11 @@ impl CallTracker {
             (Some(p), _) => Some((p, now)),
             (None, _) => None,
         };
-        if obs.mic.is_some() || obs.window.is_some() {
+        let present = match self.watching {
+            Some(p) => obs.mic == Some(p) || obs.window == Some(p),
+            None => obs.mic.is_some() || obs.window.is_some(),
+        };
+        if present {
             self.last_seen = Some(now);
         }
         let gone_after = if obs.call_ended { self.stop_after.min(CONFIRMED_END) } else { self.stop_after };
@@ -156,6 +166,9 @@ impl CallTracker {
             .map_or(true, |t| now.saturating_duration_since(t) >= gone_after);
         if self.suppressed && call_gone {
             self.suppressed = false;
+        }
+        if call_gone && self.session.is_none() {
+            self.watching = None;
         }
         if recording || call_gone {
             self.failed_starts = 0;
@@ -181,12 +194,16 @@ impl CallTracker {
             return None;
         }
 
-        if recording || self.suppressed || self.retry_at.is_some_and(|t| now < t) {
+        if recording || self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
         match self.mic_since {
+            // «No» was said to the call of one platform: a call on another one is another call.
+            Some((p, _)) if self.suppressed && self.watching.map_or(true, |w| w == p) => None,
             Some((p, since)) if now.saturating_duration_since(since) >= self.start_after => {
                 self.session = Some(p);
+                self.watching = Some(p);
+                self.suppressed = false;
                 self.expecting_stop = false;
                 Some(Action::Start(p))
             }
@@ -242,6 +259,26 @@ mod tests {
         assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
         assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
         assert!(!tr.start_failed(at(655), true));
+    }
+
+    #[test]
+    fn a_window_of_another_platform_does_not_keep_the_session_alive() {
+        let meet_tab = Observation { mic: None, window: Some(Platform::Meet), call_ended: false };
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 11, &MIC_TEAMS, false); // session Teams, last seen at 10
+        assert_eq!(run(&mut tr, t0, 11, 600, &meet_tab, true), vec![(55, Action::Stop)], "the Teams call is over, tab or not");
+
+        // The same after a manual stop: the suppression ends with the Teams call, and a call
+        // on another platform starts without waiting for it.
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 11, &MIC_TEAMS, false);
+        tr.manual_stop();
+        assert!(run(&mut tr, t0, 11, 200, &meet_tab, false).is_empty());
+        assert_eq!(run(&mut tr, t0, 200, 206, &MIC_TEAMS, false), vec![(205, Action::Start(Platform::Teams))], "the next Teams call is recorded");
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 11, &MIC_TEAMS, false);
+        tr.manual_stop();
+        assert_eq!(run(&mut tr, t0, 11, 20, &MIC_ZOOM, false), vec![(16, Action::Start(Platform::Zoom))]);
     }
 
     #[test]
