@@ -34,15 +34,20 @@ import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioF
 
 
 // Design system fonts, from the files in public/fonts (OFL, licences beside them): a build without
-// network must not fall back to system fonts. Variable fonts, latin subset.
+// network must not fall back to system fonts. Variable fonts, latin subset, declared once per weight
+// used so that other weights (font-medium) resolve as they did with Google Fonts.
 const montserrat = localFont({
-  src: '../../public/fonts/montserrat-latin.woff2',
-  weight: '600 700',
+  src: [
+    { path: '../../public/fonts/montserrat-latin.woff2', weight: '600' },
+    { path: '../../public/fonts/montserrat-latin.woff2', weight: '700' },
+  ],
   variable: '--font-montserrat',
 })
 const openSans = localFont({
-  src: '../../public/fonts/open-sans-latin.woff2',
-  weight: '400 600',
+  src: [
+    { path: '../../public/fonts/open-sans-latin.woff2', weight: '400' },
+    { path: '../../public/fonts/open-sans-latin.woff2', weight: '600' },
+  ],
   variable: '--font-open-sans',
 })
 
