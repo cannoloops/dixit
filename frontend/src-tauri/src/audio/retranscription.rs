@@ -534,6 +534,32 @@ async fn run_retranscription<R: Runtime>(
 
     // Wrap delete+insert+update in a transaction to prevent data loss
     let pool = app_state.db_manager.pool();
+
+    // Find audio filename for metadata
+    let audio_filename = audio_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("audio.mp4")
+        .to_string();
+
+    let live_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    if keeps_live_transcript(segments.len(), live_count) {
+        warn!(
+            "Final pass of {} heard nothing where the live transcript has {} segments: the live one stays",
+            meeting_id, live_count
+        );
+        // Stamped as done all the same: left unstamped it would run again at every launch.
+        if let Err(e) = write_retranscription_metadata(&folder_path, &meeting_id, duration_seconds, &audio_filename) {
+            warn!("Failed to update metadata.json: {}", e);
+        }
+        emit_progress(&app, &meeting_id, "complete", 100, "Retranscription complete");
+        return Ok(RetranscriptionResult { meeting_id, segments_count: 0, duration_seconds, language });
+    }
+
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
     let mut tx = sqlx::Connection::begin(&mut *conn)
         .await
@@ -574,16 +600,9 @@ async fn run_retranscription<R: Runtime>(
     // Write updated transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, &meeting_id, "saving", 90, "Writing transcript files...");
 
-    if let Err(e) = write_transcripts_json(&folder_path, &segments) {
-        warn!("Failed to write transcripts.json: {}", e);
-    }
-
-    // Find audio filename for metadata
-    let audio_filename = audio_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("audio.mp4")
-        .to_string();
+    // Not stamped as done if the folder still has the live transcript: speakers and summary read
+    // it from there, and the next launch runs the final pass again.
+    write_transcripts_json(&folder_path, &segments).map_err(|e| anyhow!("Failed to write transcripts.json: {}", e))?;
 
     if let Err(e) = write_retranscription_metadata(
         &folder_path,
@@ -602,6 +621,12 @@ async fn run_retranscription<R: Runtime>(
         duration_seconds,
         language,
     })
+}
+
+/// A final pass with no text at all does not replace a live transcript that has some: the audio
+/// could not be read, or the model heard nothing, and the live text is all there is.
+fn keeps_live_transcript(final_segments: usize, live_segments: i64) -> bool {
+    final_segments == 0 && live_segments > 0
 }
 
 /// Emit progress event
@@ -1047,6 +1072,13 @@ mod tests {
         assert_ne!(segments[0].id, segments[1].id);
         assert!(segments[0].id.starts_with("transcript-"));
         assert!(segments[1].id.starts_with("transcript-"));
+    }
+
+    #[test]
+    fn an_empty_final_pass_does_not_wipe_the_live_transcript() {
+        assert!(keeps_live_transcript(0, 12));
+        assert!(!keeps_live_transcript(0, 0), "a silent recording is just empty");
+        assert!(!keeps_live_transcript(9, 12));
     }
 
     #[tokio::test]
