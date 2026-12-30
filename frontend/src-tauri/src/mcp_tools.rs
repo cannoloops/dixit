@@ -102,12 +102,36 @@ fn parse_bound(field: &str, s: &str, end: bool) -> Result<DateTime<Utc>, String>
         .ok_or_else(|| format!("`{field}` is not a valid local time"))
 }
 
-fn arg_bound(args: &Value, field: &str, end: bool) -> Result<Option<DateTime<Utc>>, String> {
-    args[field].as_str().map(|s| parse_bound(field, s, end)).transpose()
+// An argument of the wrong type is an error the agent can read and correct: ignoring it gave a
+// plausible answer to a different question (`limit: "10"` returned the default page).
+fn arg_str<'a>(args: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
+    match &args[field] {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s)),
+        other => Err(format!("`{field}` must be a string, got {other}")),
+    }
 }
 
-fn arg_count(args: &Value, field: &str, default: usize, max: usize) -> usize {
-    args[field].as_u64().map_or(default, |n| (n as usize).clamp(1, max))
+fn arg_int(args: &Value, field: &str) -> Result<Option<usize>, String> {
+    match &args[field] {
+        Value::Null => Ok(None),
+        v => v.as_u64().map(|n| Some(n as usize)).ok_or_else(|| format!("`{field}` must be a whole number, zero or more, got {v}")),
+    }
+}
+
+fn arg_bool(args: &Value, field: &str, default: bool) -> Result<bool, String> {
+    match &args[field] {
+        Value::Null => Ok(default),
+        v => v.as_bool().ok_or_else(|| format!("`{field}` must be true or false, got {v}")),
+    }
+}
+
+fn arg_bound(args: &Value, field: &str, end: bool) -> Result<Option<DateTime<Utc>>, String> {
+    arg_str(args, field)?.map(|s| parse_bound(field, s, end)).transpose()
+}
+
+fn arg_count(args: &Value, field: &str, default: usize, max: usize) -> Result<usize, String> {
+    Ok(arg_int(args, field)?.map_or(default, |n| n.clamp(1, max)))
 }
 
 fn brief_json(b: &Brief) -> Value {
@@ -126,7 +150,12 @@ fn brief_json(b: &Brief) -> Value {
 
 async fn list_meetings(pool: &SqlitePool, args: &Value) -> Result<String, String> {
     let (from, to, since) = (arg_bound(args, "from", false)?, arg_bound(args, "to", true)?, arg_bound(args, "updated_since", false)?);
-    let (limit, offset) = (arg_count(args, "limit", DEFAULT_LIST, MAX_LIST), args["offset"].as_u64().unwrap_or(0) as usize);
+    if let (Some(f), Some(t)) = (from, to) {
+        if f >= t {
+            return Err("`from` must be before `to`".to_string());
+        }
+    }
+    let (limit, offset) = (arg_count(args, "limit", DEFAULT_LIST, MAX_LIST)?, arg_int(args, "offset")?.unwrap_or(0));
     let all: Vec<Brief> = library::briefs(pool)
         .await
         .map_err(db_err)?
@@ -145,18 +174,16 @@ pub fn clock(secs: f64) -> String {
 }
 
 async fn get_meeting(pool: &SqlitePool, args: &Value) -> Result<String, String> {
-    let id = args["id"].as_str().filter(|s| !s.is_empty()).ok_or("`id` is required")?;
-    let include_notes = args["include_notes"].as_bool().unwrap_or(true);
-    let markdown = match args["format"].as_str().unwrap_or("json") {
+    let id = arg_str(args, "id")?.filter(|s| !s.is_empty()).ok_or("`id` is required")?;
+    let include_notes = arg_bool(args, "include_notes", true)?;
+    let (include_transcript, offset, limit) = (arg_bool(args, "include_transcript", true)?, arg_int(args, "transcript_offset")?.unwrap_or(0), arg_int(args, "transcript_limit")?);
+    let markdown = match arg_str(args, "format")?.unwrap_or("json") {
         "json" => false,
         "markdown" => true,
         other => return Err(format!("`format` must be json or markdown, got '{other}'")),
     };
     let m = library::load(pool, id).await.map_err(db_err)?.ok_or_else(|| format!("No meeting with id '{id}'"))?;
-    let page = args["include_transcript"].as_bool().unwrap_or(true).then(|| {
-        let offset = args["transcript_offset"].as_u64().unwrap_or(0) as usize;
-        Page::new(&m.lines, offset, args["transcript_limit"].as_u64().map(|n| (n as usize).max(1)))
-    });
+    let page = include_transcript.then(|| Page::new(&m.lines, offset, limit.map(|n| n.max(1))));
     Ok(if markdown { meeting_markdown(&m, include_notes, crate::i18n::it(), page.as_ref()) } else { meeting_json(&m, include_notes, page.as_ref()).to_string() })
 }
 
@@ -329,13 +356,18 @@ async fn embed_query(q: &str) -> Result<Vec<f32>, String> {
 }
 
 async fn search_transcripts(pool: &SqlitePool, args: &Value) -> Result<String, String> {
-    let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("`query` is required")?;
-    let mode = args["mode"].as_str().unwrap_or("hybrid");
+    let q = arg_str(args, "query")?.map(str::trim).filter(|s| !s.is_empty()).ok_or("`query` is required")?;
+    let mode = arg_str(args, "mode")?.unwrap_or("hybrid");
     if !["classic", "smart", "hybrid"].contains(&mode) {
         return Err(format!("`mode` must be classic, smart or hybrid, got '{mode}'"));
     }
-    let limit = arg_count(args, "limit", DEFAULT_HITS, MAX_HITS);
-    let meeting = args["meeting_id"].as_str().filter(|s| !s.is_empty());
+    let limit = arg_count(args, "limit", DEFAULT_HITS, MAX_HITS)?;
+    let meeting = arg_str(args, "meeting_id")?.filter(|s| !s.is_empty());
+    if let Some(id) = meeting {
+        // Without this an id that does not exist read as "nothing was said about it".
+        let known: Option<i64> = sqlx::query_scalar("SELECT 1 FROM meetings WHERE id = ?").bind(id).fetch_optional(pool).await.map_err(db_err)?;
+        known.ok_or_else(|| format!("No meeting with id '{id}'"))?;
+    }
     let query_vec = if mode == "classic" { Err(String::new()) } else { embed_query(q).await };
     run_search(pool, q, mode, limit, meeting, query_vec).await
 }
@@ -375,6 +407,25 @@ mod tests {
         let day = parse_bound("from", "2026-10-23", false).unwrap();
         assert_eq!(naive - day, Duration::minutes(570));
         assert!(parse_bound("from", "ieri", false).is_err());
+    }
+
+    #[tokio::test]
+    async fn wrong_arguments_are_errors_not_silently_ignored() {
+        let p = fixture().await;
+        let err = |name: &'static str, args: Value| {
+            let p = p.clone();
+            async move { call(&p, name, &args).await.unwrap().unwrap_err() }
+        };
+        assert!(err("list_meetings", json!({"limit": "10"})).await.contains("`limit` must be a whole number"));
+        assert!(err("list_meetings", json!({"offset": -1})).await.contains("`offset`"));
+        assert!(err("list_meetings", json!({"from": 20261023})).await.contains("`from` must be a string"));
+        assert!(err("list_meetings", json!({"from": "2026-10-25", "to": "2026-10-23"})).await.contains("`from` must be before `to`"));
+        assert!(err("get_meeting", json!({"id": "m1", "include_transcript": "no"})).await.contains("`include_transcript` must be true or false"));
+        assert!(err("get_meeting", json!({"id": "m1", "transcript_limit": 1.5})).await.contains("`transcript_limit`"));
+        assert!(err("search_transcripts", json!({"query": "lento", "mode": "classic", "meeting_id": "nope"})).await.contains("No meeting with id 'nope'"));
+        assert!(err("search_transcripts", json!({"query": "lento", "mode": "classic", "limit": "3"})).await.contains("`limit`"));
+        // the same day as `from` and `to` is that whole day
+        assert!(call(&p, "list_meetings", &json!({"from": "2026-10-23", "to": "2026-10-23"})).await.unwrap().is_ok());
     }
 
     async fn fixture() -> SqlitePool {

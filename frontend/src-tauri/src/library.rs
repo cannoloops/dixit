@@ -75,22 +75,26 @@ struct BriefRow {
     folder_path: Option<String>,
 }
 
-/// Every meeting, newest first. (Fine up to thousands of meetings; paginate in SQL beyond that.)
-pub async fn briefs(pool: &SqlitePool) -> Result<Vec<Brief>, sqlx::Error> {
-    let rows: Vec<BriefRow> = sqlx::query_as(
-        "SELECT m.id, m.title, CAST(m.created_at AS TEXT) AS created_at, CAST(m.updated_at AS TEXT) AS updated_at,
+/// One row per meeting, or only `id`'s. The per-meeting lookups on `transcripts` rely on
+/// `idx_transcripts_meeting`: without it this took seconds on a few hundred meetings.
+const BRIEFS_SQL: &str = "SELECT m.id, m.title, CAST(m.created_at AS TEXT) AS created_at, CAST(m.updated_at AS TEXT) AS updated_at,
                 (SELECT CAST(s.updated_at AS TEXT) FROM summary_processes s WHERE s.meeting_id = m.id) AS summary_updated,
                 (SELECT MAX(n.updated_at) FROM meeting_note_entries n WHERE n.meeting_id = m.id) AS notes_updated,
                 (SELECT COUNT(*) FROM meeting_note_entries n WHERE n.meeting_id = m.id) AS notes_count,
                 (SELECT COUNT(*) FROM summary_processes s WHERE s.meeting_id = m.id AND s.status = 'completed' AND s.result IS NOT NULL) AS has_summary,
                 (SELECT MAX(t.audio_end_time) FROM transcripts t WHERE t.meeting_id = m.id) AS duration,
                 (SELECT COUNT(*) FROM transcripts t WHERE t.meeting_id = m.id) AS line_count,
-                (SELECT group_concat(DISTINCT t.speaker) FROM transcripts t WHERE t.meeting_id = m.id AND t.speaker <> '') AS speakers,
+                (SELECT json_group_array(DISTINCT t.speaker) FROM transcripts t WHERE t.meeting_id = m.id AND t.speaker <> '') AS speakers,
                 m.meeting_type, m.folder_path
-         FROM meetings m",
-    )
-    .fetch_all(pool)
-    .await?;
+         FROM meetings m WHERE ?1 IS NULL OR m.id = ?1";
+
+/// Every meeting, newest first. (Fine up to thousands of meetings; paginate in SQL beyond that.)
+pub async fn briefs(pool: &SqlitePool) -> Result<Vec<Brief>, sqlx::Error> {
+    briefs_of(pool, None).await
+}
+
+async fn briefs_of(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<Brief>, sqlx::Error> {
+    let rows: Vec<BriefRow> = sqlx::query_as(BRIEFS_SQL).bind(id).fetch_all(pool).await?;
     let mut briefs: Vec<Brief> = rows
         .into_iter()
         .map(|r| {
@@ -101,8 +105,9 @@ pub async fn briefs(pool: &SqlitePool) -> Result<Vec<Brief>, sqlx::Error> {
                 .flatten()
                 .max()
                 .unwrap_or(created_at);
-            let mut participants: Vec<String> =
-                r.speakers.unwrap_or_default().split(',').filter(|s| crate::summary::auto::is_named(s)).map(String::from).collect();
+            // A JSON array, not a comma-separated list: "Rossi, Mario" is one person.
+            let mut participants: Vec<String> = serde_json::from_str(r.speakers.as_deref().unwrap_or("[]")).unwrap_or_default();
+            participants.retain(|s| crate::summary::auto::is_named(s));
             participants.sort();
             Brief {
                 id: r.id,
@@ -123,14 +128,47 @@ pub async fn briefs(pool: &SqlitePool) -> Result<Vec<Brief>, sqlx::Error> {
 }
 
 /// The markdown of a stored summary result (`{"markdown": "..."}`), if it has any text.
+/// A summary edited in the app is saved as editor blocks (`summary_json`), with the markdown beside
+/// them unless its conversion failed: then the text of the blocks, one line each, stands in.
 pub fn summary_markdown(result: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(result).ok()?;
-    let md = v["markdown"].as_str()?.trim();
-    (!md.is_empty()).then(|| md.to_string())
+    let md = match v["markdown"].as_str().map(str::trim).filter(|md| !md.is_empty()) {
+        Some(md) => md.to_string(),
+        None => {
+            let mut lines = Vec::new();
+            for block in v["summary_json"].as_array()? {
+                block_lines(block, &mut lines);
+            }
+            lines.join("\n")
+        }
+    };
+    (!md.is_empty()).then_some(md)
+}
+
+/// The text of one editor block and of the blocks nested in it.
+fn block_lines(block: &serde_json::Value, out: &mut Vec<String>) {
+    fn text(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::Array(items) => items.iter().for_each(|i| text(i, out)),
+            serde_json::Value::Object(o) => match o.get("text").and_then(|t| t.as_str()) {
+                Some(t) => out.push_str(t),
+                None => o.get("content").into_iter().for_each(|c| text(c, out)), // links, table cells
+            },
+            _ => {}
+        }
+    }
+    let mut line = String::new();
+    text(&block["content"], &mut line);
+    if !line.trim().is_empty() {
+        out.push(line.trim().to_string());
+    }
+    for child in block["children"].as_array().into_iter().flatten() {
+        block_lines(child, out);
+    }
 }
 
 pub async fn load(pool: &SqlitePool, id: &str) -> Result<Option<Meeting>, sqlx::Error> {
-    let Some(brief) = briefs(pool).await?.into_iter().find(|b| b.id == id) else { return Ok(None) };
+    let Some(brief) = briefs_of(pool, Some(id)).await?.pop() else { return Ok(None) };
     let lines: Vec<(Option<f64>, Option<f64>, Option<String>, String)> = sqlx::query_as(
         "SELECT audio_start_time, audio_end_time, speaker, transcript FROM transcripts WHERE meeting_id = ?
          ORDER BY audio_start_time, timestamp",
@@ -173,6 +211,8 @@ pub mod fixtures {
         for sql in [
             include_str!("../migrations/20261024120000_add_meeting_note_entries.sql"),
             include_str!("../migrations/20261024130000_add_search_index.sql"),
+            include_str!("../migrations/20261230120000_add_transcripts_meeting_index.sql"),
+            include_str!("../migrations/20261230130000_touch_meeting_on_transcript_change.sql"),
         ] {
             sqlx::raw_sql(sql).execute(&p).await.unwrap();
         }
@@ -181,6 +221,12 @@ pub mod fixtures {
 
     pub async fn meeting(p: &SqlitePool, id: &str, title: &str, created: &str, lines: &[(f64, &str, &str)]) {
         sqlx::query("INSERT INTO meetings VALUES (?, ?, ?, ?, NULL, NULL)").bind(id).bind(title).bind(created).bind(created).execute(p).await.unwrap();
+        insert_lines(p, id, lines).await;
+        // As if nothing had touched the meeting since it was created.
+        sqlx::query("UPDATE meetings SET updated_at = created_at WHERE id = ?").bind(id).execute(p).await.unwrap();
+    }
+
+    pub async fn insert_lines(p: &SqlitePool, id: &str, lines: &[(f64, &str, &str)]) {
         for (i, (start, speaker, text)) in lines.iter().enumerate() {
             sqlx::query("INSERT INTO transcripts VALUES (?, ?, ?, '', ?, ?, 1.0, ?)")
                 .bind(format!("{id}-{i}"))
@@ -213,6 +259,15 @@ mod tests {
         assert_eq!(summary_markdown(r##"{"markdown": "# Titolo\n\nTesto"}"##).as_deref(), Some("# Titolo\n\nTesto"));
         assert_eq!(summary_markdown(r#"{"markdown": "  "}"#), None);
         assert_eq!(summary_markdown("non json"), None);
+        // edited in the app and saved without markdown: the blocks' text
+        let edited = r#"{"summary_json": [
+            {"type": "heading", "content": [{"type": "text", "text": "Decisioni"}], "children": []},
+            {"type": "bulletListItem", "content": [{"type": "text", "text": "Rilascio "}, {"type": "link", "content": [{"type": "text", "text": "a luglio"}]}],
+             "children": [{"type": "bulletListItem", "content": [{"type": "text", "text": "dopo i test"}]}]},
+            {"type": "paragraph", "content": []}
+        ]}"#;
+        assert_eq!(summary_markdown(edited).as_deref(), Some("Decisioni\nRilascio a luglio\ndopo i test"));
+        assert_eq!(summary_markdown(r#"{"summary_json": []}"#), None);
     }
 
     #[tokio::test]
@@ -234,6 +289,10 @@ mod tests {
         assert_eq!(all.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["m2", "m1"]); // newest first
         let m1 = &all[1];
         assert_eq!(m1.participants, ["Bianchi", "Rossi"]);
+        sqlx::query("UPDATE transcripts SET speaker = 'Rossi, Mario' WHERE speaker = 'Rossi'").execute(&p).await.unwrap();
+        assert_eq!(briefs(&p).await.unwrap()[1].participants, ["Bianchi", "Rossi, Mario"]);
+        sqlx::query("UPDATE transcripts SET speaker = 'Rossi' WHERE speaker = 'Rossi, Mario'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE meetings SET updated_at = created_at").execute(&p).await.unwrap();
         assert_eq!((m1.line_count, m1.notes_count, m1.has_summary), (3, 1, true));
         assert_eq!(m1.duration_secs, 12.0);
         // The summary and the note are later than the meeting row: the latest wins.
@@ -246,6 +305,45 @@ mod tests {
         assert_eq!(full.notes[0].text, "chiedere budget");
         assert_eq!(full.summary.as_deref(), Some("# Riassunto"));
         assert!(load(&p, "nope").await.unwrap().is_none());
+    }
+
+    /// `updated_since` missed the final transcript and the speaker names: only the title and the summary moved the date.
+    #[tokio::test]
+    async fn a_transcript_change_marks_the_meeting_as_updated() {
+        use crate::database::repositories::transcript::TranscriptsRepository;
+        let p = pool().await;
+        let created = "2026-10-23T10:00:00+00:00";
+        meeting(&p, "m1", "Sprint", created, &[(1.0, "Parlante A", "ciao")]).await;
+        let updated = || async { briefs(&p).await.unwrap()[0].updated_at };
+        let reset = || async { sqlx::query("UPDATE meetings SET updated_at = created_at").execute(&p).await.unwrap() };
+        assert_eq!(updated().await.to_rfc3339(), created);
+
+        assert_eq!(TranscriptsRepository::rename_speaker(&p, "m1", "Parlante A", "Rossi").await.unwrap(), 1);
+        let after_rename = updated().await;
+        assert!(Utc::now().signed_duration_since(after_rename).num_seconds().abs() < 60, "{after_rename}");
+
+        // The same names applied again change nothing.
+        reset().await;
+        assert_eq!(TranscriptsRepository::rename_speaker(&p, "m1", "Rossi", "Rossi").await.unwrap(), 1);
+        assert_eq!(updated().await.to_rfc3339(), created);
+
+        // The final transcript: the live lines are deleted and the new ones inserted.
+        reset().await;
+        sqlx::query("DELETE FROM transcripts WHERE meeting_id = 'm1'").execute(&p).await.unwrap();
+        fixtures::insert_lines(&p, "m1", &[(1.0, "Rossi", "ciao a tutti")]).await;
+        assert!(updated().await > parse_ts(created));
+    }
+
+    /// 365 meetings took 3 s per call (dixit.log, December 2026) while this scanned `transcripts`.
+    #[tokio::test]
+    async fn the_meeting_list_reads_transcripts_through_the_index() {
+        let p = pool().await;
+        let plan: Vec<(i64, i64, i64, String)> = sqlx::query_as(&format!("EXPLAIN QUERY PLAN {BRIEFS_SQL}")).bind(None::<&str>).fetch_all(&p).await.unwrap();
+        let on_transcripts: Vec<&str> = plan.iter().map(|r| r.3.as_str()).filter(|d| d.contains(" t")).filter(|d| d.contains("SCAN") || d.contains("SEARCH")).collect();
+        assert!(!on_transcripts.is_empty());
+        for step in on_transcripts {
+            assert!(step.contains("idx_transcripts_meeting"), "{step}");
+        }
     }
 
     #[tokio::test]

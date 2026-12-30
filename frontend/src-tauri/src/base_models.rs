@@ -352,7 +352,21 @@ async fn set_tier<R: tauri::Runtime>(
     Ok(())
 }
 
-async fn download_one(client: &reqwest::Client, dest: &Path, m: &Model, mut on_bytes: impl FnMut(u64)) -> anyhow::Result<()> {
+/// A download that receives nothing for this long has lost its connection (Wi-Fi change, sleep):
+/// it fails, keeping the `.part`, so the gate shows the error and Retry resumes from there.
+const STALL: Duration = Duration::from_secs(60);
+
+async fn download_one(client: &reqwest::Client, dest: &Path, m: &Model, on_bytes: impl FnMut(u64)) -> anyhow::Result<()> {
+    download_one_within(client, dest, m, STALL, on_bytes).await
+}
+
+async fn download_one_within(
+    client: &reqwest::Client,
+    dest: &Path,
+    m: &Model,
+    stall: Duration,
+    mut on_bytes: impl FnMut(u64),
+) -> anyhow::Result<()> {
     use anyhow::{bail, Context};
     tokio::fs::create_dir_all(dest.parent().context("no parent")?).await?;
     let part = dest.with_file_name(format!("{}.part", dest.file_name().context("no file name")?.to_string_lossy()));
@@ -380,7 +394,8 @@ async fn download_one(client: &reqwest::Client, dest: &Path, m: &Model, mut on_b
     if have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={have}-"));
     }
-    let resp = req.send().await?.error_for_status()?;
+    let stalled = || anyhow::anyhow!("{}: no data for {} seconds, connection lost; try again", m.rel, stall.as_secs());
+    let resp = tokio::time::timeout(stall, req.send()).await.map_err(|_| stalled())??.error_for_status()?;
     let mut file = if have > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         tokio::fs::OpenOptions::new().append(true).open(&part).await?
     } else {
@@ -390,7 +405,12 @@ async fn download_one(client: &reqwest::Client, dest: &Path, m: &Model, mut on_b
     };
 
     let mut resp = resp;
-    while let Some(chunk) = resp.chunk().await? {
+    loop {
+        let Ok(next) = tokio::time::timeout(stall, resp.chunk()).await else {
+            let _ = file.flush().await; // what arrived stays in the .part for the retry
+            return Err(stalled());
+        };
+        let Some(chunk) = next? else { break };
         have += chunk.len() as u64;
         if have > m.size {
             bail!("{}: more data than expected", m.rel);
@@ -427,6 +447,29 @@ mod tests {
             assert!(!m.url.contains("/resolve/main/"), "{} not pinned", m.rel);
             assert!(m.url.starts_with("https://huggingface.co/") || m.url.starts_with("https://github.com/"), "{}", m.rel);
         }
+    }
+
+    #[tokio::test]
+    async fn a_download_that_stops_sending_fails_and_keeps_the_part() {
+        use tokio::io::AsyncReadExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url: &'static str = Box::leak(format!("http://{}/model.bin", listener.local_addr().unwrap()).into_boxed_str());
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf).await;
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc").await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await; // never sends the rest
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("model.bin");
+        let m = Model { rel: "model.bin", url, size: 10, sha256: "" };
+        let started = Instant::now();
+        let err = download_one_within(&reqwest::Client::new(), &dest, &m, Duration::from_millis(300), |_| {}).await.unwrap_err();
+        server.abort();
+        assert!(err.to_string().contains("connection lost"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(std::fs::read(dir.path().join("model.bin.part")).unwrap(), b"abc");
     }
 
     #[test]
