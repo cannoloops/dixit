@@ -59,16 +59,8 @@ export function useRecordingStart(
   const { setStatus } = useRecordingState();
 
   // Generate meeting title with timestamp
-  const generateMeetingTitle = useCallback(() => {
-    const now = new Date();
-    const day = String(now.getDate()).padStart(2, '0');
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const year = now.getFullYear();
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    // Same shape as the automatic titles, so the views hide the date they already show.
-    return `${t('defaultTitle')} ${day}-${month}-${year} ${hours}.${minutes}`;
-  }, []);
+  // The folder and the lists already carry date and time: the fallback title does not repeat them.
+  const generateMeetingTitle = useCallback(() => t('defaultTitle'), []);
 
   const getTranscriptionProvider = useCallback(async (): Promise<string> => {
     try {
