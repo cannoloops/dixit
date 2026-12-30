@@ -288,6 +288,7 @@ async fn start_transcription(args: &Value) -> Result<String, String> {
 /// attribution: an imported file has one mixed track, not one per side of the call).
 async fn transcribe<R: Runtime>(app: AppHandle<R>, path: String, title: String, language: Option<String>) {
     let started = chrono::Utc::now();
+    let running = Running(&JOB);
     let finish = |fields: Value| {
         if let Some(job) = JOB.lock().unwrap().as_mut() {
             for (key, value) in fields.as_object().unwrap() {
@@ -300,12 +301,28 @@ async fn transcribe<R: Runtime>(app: AppHandle<R>, path: String, title: String, 
         Err(e) => return finish(json!({"state": "failed", "error": e.to_string()})),
     };
     finish(json!({"state": "done", "meeting_id": imported.meeting_id, "duration_seconds": imported.duration_seconds.round(), "segments": imported.segments_count}));
+    drop(running); // the summary below may still be running when the next file starts: that job is not this one's to fail
     let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
     if let Ok(Some(folder)) = crate::database::repositories::transcript::TranscriptsRepository::folder_for_meeting(&pool, &imported.meeting_id).await {
         let folder = std::path::PathBuf::from(folder);
         let _pending = crate::summary::auto::Pending::start(&folder);
         let _in_use = crate::meeting_folder::InUse::start(&folder);
         crate::summary::auto::after_final_transcript(&app, &folder, started).await;
+    }
+}
+
+/// Held while a `transcribe_file` job imports its file: if the import ends without a result (a
+/// panic), the job is marked failed. Left "running", it refused every later file until Dixit restarted.
+struct Running(&'static Mutex<Option<Value>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if job["state"] == "running" {
+                job["state"] = json!("failed");
+                job["error"] = json!("The transcription stopped unexpectedly; try again");
+            }
+        }
     }
 }
 
@@ -362,6 +379,22 @@ mod tests {
         assert_eq!(render(&turns, 3720.0, 5.0), "[61:40] senza nome");
         assert_eq!(render(&turns[..2], 600.0, 5.0), "[04:50] Rossi Mario: a cavallo");
         assert_eq!(render(&turns, 10_000.0, 5.0), "Nothing transcribed in the last 5 minutes.");
+    }
+
+    #[tokio::test]
+    async fn a_job_that_dies_is_marked_failed() {
+        let job: &'static Mutex<Option<Value>> = Box::leak(Box::new(Mutex::new(Some(json!({"state": "running"})))));
+        let died = tokio::spawn(async move {
+            let _running = Running(job);
+            panic!("import blew up");
+        });
+        assert!(died.await.is_err());
+        assert_eq!(job.lock().unwrap().as_ref().unwrap()["state"], "failed");
+
+        // a job that finished keeps its result
+        *job.lock().unwrap() = Some(json!({"state": "done"}));
+        drop(Running(job));
+        assert_eq!(job.lock().unwrap().as_ref().unwrap()["state"], "done");
     }
 
     async fn post(addr: std::net::SocketAddr, extra: &str, body: &str) -> String {
