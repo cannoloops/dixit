@@ -861,8 +861,9 @@ pub async fn start_retranscription_command<R: Runtime>(
 
     // Spawn the retranscription in a background task
     tauri::async_runtime::spawn(async move {
+        let folder = std::path::PathBuf::from(&meeting_folder_path);
         let result = start_retranscription(
-            app,
+            app.clone(),
             meeting_id_clone,
             meeting_folder_path,
             language,
@@ -871,10 +872,17 @@ pub async fn start_retranscription_command<R: Runtime>(
         )
         .await;
 
-        // Errors are already emitted as events in start_retranscription
-        // so we just log here for debugging
-        if let Err(e) = result {
-            error!("Retranscription failed: {}", e);
+        match result {
+            // Dixit: the new segments get their speakers back (the saved diarization is matched
+            // by time) and the .md is rewritten; without this the names were gone from the DB.
+            Ok(_) => {
+                if let Err(e) = crate::speakers::process_meeting(app, folder, false).await {
+                    error!("Speaker attribution after retranscription failed: {e:#}");
+                }
+            }
+            // Errors are already emitted as events in start_retranscription
+            // so we just log here for debugging
+            Err(e) => error!("Retranscription failed: {}", e),
         }
     });
 
