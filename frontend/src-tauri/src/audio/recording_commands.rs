@@ -163,6 +163,11 @@ fn listen_for_transcripts<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Title of a recording started without one. No date: the folder name already opens with it.
+fn default_meeting_title() -> String {
+    crate::i18n::tr("Riunione", "Meeting").to_string()
+}
+
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
 /// the mic-recovery budget already exhausted).
@@ -497,14 +502,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     let mut manager = RecordingManager::new();
 
     // Always ensure a meeting name is set so incremental saver initializes
-    let effective_meeting_name = meeting_name.clone().unwrap_or_else(|| {
-        // Example: Meeting 2025-10-03_08-25-23
-        let now = chrono::Local::now();
-        format!(
-            "Meeting {}",
-            now.format("%Y-%m-%d_%H-%M-%S")
-        )
-    });
+    let effective_meeting_name = meeting_name.clone().unwrap_or_else(default_meeting_title);
     manager.set_meeting_name(Some(effective_meeting_name));
 
     install_error_callbacks(&app, &mut manager);
@@ -650,13 +648,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     };
 
     // Always ensure a meeting name is set so incremental saver initializes
-    let effective_meeting_name = meeting_name.clone().unwrap_or_else(|| {
-        let now = chrono::Local::now();
-        format!(
-            "Meeting {}",
-            now.format("%Y-%m-%d_%H-%M-%S")
-        )
-    });
+    let effective_meeting_name = meeting_name.clone().unwrap_or_else(default_meeting_title);
     manager.set_meeting_name(Some(effective_meeting_name));
 
     install_error_callbacks(&app, &mut manager);

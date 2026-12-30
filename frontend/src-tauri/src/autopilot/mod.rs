@@ -59,13 +59,19 @@ pub(crate) fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     }
 }
 
-/// Meeting name for an auto-started recording: the call's title, or "<Platform> <date time>";
-/// bounded because it becomes a folder name.
+/// Meeting name for an auto-started recording: the call's title, or «Riunione <Platform>» (no
+/// date: the folder name already opens with it); bounded because it becomes a folder name.
 pub fn session_title(raw: Option<String>, platform: Platform) -> String {
     let title = raw
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| format!("{} {}", platform.label(), chrono::Local::now().format("%d-%m-%Y %H.%M")));
+        .unwrap_or_else(|| {
+            if crate::i18n::it() {
+                format!("Riunione {}", platform.label())
+            } else {
+                format!("{} meeting", platform.label())
+            }
+        });
     title.chars().take(MAX_TITLE_CHARS).collect()
 }
 
@@ -450,7 +456,8 @@ mod tests {
         let t = session_title(Some(long), Platform::Teams);
         assert_eq!(t.chars().count(), 100);
         assert_eq!(session_title(Some("  Sprint review ".into()), Platform::Teams), "Sprint review");
-        assert!(session_title(None, Platform::Meet).starts_with("Meet "));
-        assert!(session_title(Some("   ".into()), Platform::Zoom).starts_with("Zoom "));
+        let fallback = session_title(None, Platform::Meet);
+        assert!(fallback == "Riunione Meet" || fallback == "Meet meeting", "{fallback}");
+        assert!(!session_title(Some("   ".into()), Platform::Zoom).chars().any(|c| c.is_ascii_digit()), "no date twice in the folder name");
     }
 }
