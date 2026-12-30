@@ -25,15 +25,20 @@ quit_app() {
   fi
 }
 
+# Nel Cestino, non cancellata: la versione precedente si può rimettere al suo posto.
+to_trash() {
+  mv "$1" "$HOME/.Trash/$(basename "$1" .app) $(date +%Y-%m-%d\ %H.%M.%S).app"
+}
+
 quit_app "$DEST"
 if [[ -d "$OLD" ]]; then
   quit_app "$OLD"
-  echo "==> Rimuovo $OLD"
-  rm -rf "$OLD"
+  echo "==> Sposto $OLD nel Cestino"
+  to_trash "$OLD"
 fi
 
 echo "==> Installo in $DEST"
-rm -rf "$DEST"
+[[ -d "$DEST" ]] && to_trash "$DEST"
 ditto "$APP" "$DEST"
 
 mkdir -p "$LOG_DIR"
