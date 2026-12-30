@@ -391,10 +391,13 @@ pub async fn api_search_transcripts<R: Runtime>(
         auth_token.is_some()
     );
 
-    let pool = state.db_manager.pool();
+    search_results(state.db_manager.pool(), &query).await
+}
 
-    // The same search as the MCP tool (words in any order, notes and summaries too), one result per meeting.
-    let hits = crate::mcp_tools::sidebar_search(pool, &query).await.map_err(|e| {
+/// What the sidebar gets: one result per meeting from the same search as the MCP tool
+/// (words in any order, notes and summaries too).
+pub(crate) async fn search_results(pool: &sqlx::SqlitePool, query: &str) -> Result<Vec<TranscriptSearchResult>, String> {
+    let hits = crate::mcp_tools::sidebar_search(pool, query).await.map_err(|e| {
         log_error!("Error searching transcripts for query '{}': {}", query, e);
         format!("Failed to search transcripts: {}", e)
     })?;

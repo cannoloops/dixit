@@ -672,6 +672,10 @@ async fn run_import<R: Runtime>(
     )
     .await?;
     unfinished.0 = None;
+    // A title that is not the file's name was typed by the user: the summary must not rewrite it.
+    if source.file_stem().and_then(|s| s.to_str()) != Some(title.as_str()) {
+        let _ = crate::database::repositories::meeting::MeetingsRepository::mark_title_by_user(app_state.db_manager.pool(), &meeting_id).await;
+    }
 
     // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
