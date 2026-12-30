@@ -1216,6 +1216,23 @@ pub fn is_recording_now() -> bool {
 /// post-call work (final pass, speakers, summary) resumes at the next launch.
 pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     use tokio::time::{sleep, timeout, Duration};
+    // Stopped a moment ago and already saved as a meeting: nothing to wait for, quit in silence.
+    if !is_recording_now() {
+        let saved = match (row_expected(std::time::Instant::now()), app.try_state::<crate::state::AppState>()) {
+            (Some(folder), Some(state)) => {
+                crate::database::repositories::transcript::TranscriptsRepository::meeting_for_folder(state.db_manager.pool(), &folder)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some()
+            }
+            _ => false,
+        };
+        if saved {
+            *ROW_EXPECTED.lock().unwrap() = None;
+            return;
+        }
+    }
     crate::autopilot::notify(
         app,
         crate::i18n::tr("Dixit salva la registrazione", "Dixit is saving the recording"),
@@ -1397,6 +1414,11 @@ fn paused_secs() -> f64 {
 /// than the words they belong to.
 fn on_transcript_timeline(wall_secs: f64, paused_secs: f64) -> f64 {
     (wall_secs - paused_secs).max(0.0)
+}
+
+/// The recording is paused right now (false once the stop has taken the manager).
+pub fn is_paused_now() -> bool {
+    RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.is_paused())
 }
 
 /// Now, on the transcript's timeline, for a recording that started at `rec_start`.
