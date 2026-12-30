@@ -243,6 +243,11 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
         diarization.as_ref().and_then(|v| serde_json::from_value(v["voices"].clone()).ok()).unwrap_or_default();
     let infos = match saved {
         Some(saved) => {
+            // Clustered already: tracks still here (Dixit closed between the save and their
+            // removal) would have this meeting resumed at every start.
+            for track in [MIC_TRACK, SYS_TRACK] {
+                let _ = std::fs::remove_file(folder.join(track));
+            }
             let infos = match_saved(&segs, &saved);
             // Clustered before voice prints were kept: compute them once, from the mixed audio.
             if let (Some(d), Some(embedder)) = (&diarization, embedder) {
@@ -416,6 +421,17 @@ mod tests {
         sys[96000..128000].copy_from_slice(&tone(500.0, 2.0, 0.3));
         write_track(&dir.join(MIC_TRACK), &mic);
         write_track(&dir.join(SYS_TRACK), &sys);
+    }
+
+    #[test]
+    fn tracks_left_beside_a_saved_diarization_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture(dir.path());
+        // Dixit closed between saving the diarization and deleting the tracks.
+        let saved = serde_json::json!({"segments": [{"seq": 0, "start": 0.0, "end": 2.5, "source": "me", "cluster": null}], "voices": {}});
+        std::fs::write(dir.path().join(DIARIZATION_FILE), saved.to_string()).unwrap();
+        attribute_folder(dir.path(), "Manuguerra Vito", None, &Voices::default()).unwrap();
+        assert!(!dir.path().join(MIC_TRACK).exists() && !dir.path().join(SYS_TRACK).exists());
     }
 
     #[test]
