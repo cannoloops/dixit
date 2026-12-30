@@ -290,7 +290,7 @@ pub(crate) fn post_call_pending(folder: &Path) -> bool {
 fn post_call_done(folder: &Path) {
     // Audio still in pieces (the stop found the disk full): the marker stays, and the next
     // start puts them together and runs the final pass that had no audio to read.
-    if crate::audio::incremental_saver::has_checkpoints(folder) {
+    if crate::audio::incremental_saver::audio_in_pieces(folder) {
         return;
     }
     let _ = std::fs::remove_file(folder.join(POST_CALL_FILE));
@@ -405,9 +405,7 @@ fn stopped_at(folder: &Path) -> chrono::DateTime<chrono::Utc> {
 
 async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
     let resumed_at = stopped_at(folder);
-    if crate::audio::incremental_saver::has_checkpoints(folder)
-        && !crate::audio::incremental_saver::merge_left_checkpoints(folder).await
-    {
+    if !crate::audio::incremental_saver::merge_left_checkpoints(folder).await {
         log::warn!("Audio of {} still in pieces: not merged this time either", folder.display());
     }
     let mut final_ok = true;
@@ -560,7 +558,8 @@ mod tests {
         std::fs::write(dir.path().join(".checkpoints/audio_chunk_000.mp4"), b"x").unwrap();
         post_call_done(dir.path());
         assert!(dir.path().join(POST_CALL_FILE).exists(), "resumed at the next start");
-        std::fs::remove_dir_all(dir.path().join(".checkpoints")).unwrap();
+        // Pieces beside the whole audio are leftovers: the work is done.
+        std::fs::write(dir.path().join("audio.mp4"), b"x").unwrap();
         post_call_done(dir.path());
         assert!(!dir.path().join(POST_CALL_FILE).exists());
     }

@@ -286,16 +286,25 @@ pub async fn recover_audio_from_checkpoints<R: tauri::Runtime>(
     Ok(recovered)
 }
 
-/// Audio pieces a stop could not put together (no room for the second copy the merge needs)
-/// are still in `folder`.
-pub(crate) fn has_checkpoints(folder: &Path) -> bool {
+fn has_checkpoints(folder: &Path) -> bool {
     std::fs::read_dir(folder.join(".checkpoints"))
         .is_ok_and(|entries| entries.flatten().any(|e| e.path().extension().is_some_and(|x| x == "mp4")))
+}
+
+/// The audio of `folder` is still only in pieces: a stop could not put them together (no room
+/// for the second copy the merge needs). Never true once `audio.mp4` exists, whole by then:
+/// pieces beside it are leftovers (a cleanup that failed, or the recovery dialog about to
+/// remove them), and merging again over it could only damage it.
+pub(crate) fn audio_in_pieces(folder: &Path) -> bool {
+    has_checkpoints(folder) && !folder.join("audio.mp4").exists()
 }
 
 /// Puts those pieces together now (the resume at startup, when there may be room again).
 /// True: `audio.mp4` is whole and the pieces are gone.
 pub(crate) async fn merge_left_checkpoints(folder: &Path) -> bool {
+    if !audio_in_pieces(folder) {
+        return true;
+    }
     let merged = recover_audio(folder.to_string_lossy().to_string(), 0).await.is_ok_and(|r| r.status == "success");
     if merged {
         let _ = std::fs::remove_dir_all(folder.join(".checkpoints"));
@@ -645,21 +654,30 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         let folder = temp_dir.path().join("Left");
         std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
-        assert!(!has_checkpoints(&folder));
+        assert!(!audio_in_pieces(&folder));
         let mut saver = IncrementalAudioSaver::new(folder.clone(), 48000).unwrap();
         for i in 0..60 {
             saver.add_chunk(AudioChunk { data: vec![0.5f32; 24000], sample_rate: 48000, timestamp: i as f64 * 0.5, chunk_id: i, device_type: DeviceType::Microphone }).unwrap();
         }
-        assert!(has_checkpoints(&folder), "the stop never merged them");
+        assert!(audio_in_pieces(&folder), "the stop never merged them");
         assert!(merge_left_checkpoints(&folder).await);
         assert!(folder.join("audio.mp4").exists() && !has_checkpoints(&folder));
+
+        // Pieces left beside a whole audio.mp4 (a cleanup that failed, the recovery dialog not
+        // done yet) are not merged over it, even if they could not be.
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        std::fs::write(folder.join(".checkpoints/audio_chunk_000.mp4"), b"not audio").unwrap();
+        let whole = std::fs::read(folder.join("audio.mp4")).unwrap();
+        assert!(!audio_in_pieces(&folder));
+        assert!(merge_left_checkpoints(&folder).await);
+        assert_eq!(std::fs::read(folder.join("audio.mp4")).unwrap(), whole, "the recording is untouched");
 
         // Pieces that cannot be merged leave no half file behind for the final pass.
         let broken = temp_dir.path().join("Broken");
         std::fs::create_dir_all(broken.join(".checkpoints")).unwrap();
         std::fs::write(broken.join(".checkpoints/audio_chunk_000.mp4"), b"not audio").unwrap();
         assert!(!merge_left_checkpoints(&broken).await);
-        assert!(!broken.join("audio.mp4").exists() && has_checkpoints(&broken));
+        assert!(!broken.join("audio.mp4").exists() && audio_in_pieces(&broken));
     }
 
     #[tokio::test]
