@@ -542,6 +542,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
+    AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
     let started = manager.start_recording(microphone_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
@@ -689,6 +690,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
+    AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
     let started = manager.start_recording(mic_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
@@ -861,7 +863,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
         // merged and the meeting saved before the exit gives up, and the final pass rewrites
         // the text from the audio at the next start anyway.
-        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst))).await {
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), AUDIO_SAVED.load(Ordering::SeqCst))).await {
             Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
@@ -1219,8 +1221,18 @@ const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180)
 /// Dixit is quitting: the stop tail keeps its waits short enough to fit in `EXIT_STOP_LIMIT`.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
-fn live_queue_limit(exiting: bool) -> std::time::Duration {
-    std::time::Duration::from_secs(if exiting { 60 } else { 600 })
+/// The recording in progress saves its audio («Salva le registrazioni audio»).
+static AUDIO_SAVED: AtomicBool = AtomicBool::new(true);
+
+/// Quitting, the live text still in the queue can wait for the final pass at the next start,
+/// which needs the saved audio. Without it that text exists nowhere else: the queue gets all the
+/// time the exit allows.
+fn live_queue_limit(exiting: bool, audio_saved: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(match (exiting, audio_saved) {
+        (false, _) => 600,
+        (true, true) => 60,
+        (true, false) => 110,
+    })
 }
 
 /// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
@@ -2053,7 +2065,10 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn quitting_cuts_short_the_wait_for_the_live_queue() {
         use std::time::Duration;
-        assert!(live_queue_limit(true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        assert!(live_queue_limit(true, true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        // Without saved audio no final pass will redo that text: it gets the time the exit allows.
+        assert!(live_queue_limit(true, false) > live_queue_limit(true, true));
+        assert!(live_queue_limit(true, false) + Duration::from_secs(60) < EXIT_STOP_LIMIT);
         // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
         let ended = Arc::new(AtomicBool::new(false));
         struct OnDrop(Arc<AtomicBool>);
@@ -2074,7 +2089,7 @@ pub(crate) mod tests {
             quit.store(true, Ordering::SeqCst);
         });
         let started = std::time::Instant::now();
-        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false) };
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, true) };
         assert!(wait_for_live_queue(worker, limit).await.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(50)).await;
