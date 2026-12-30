@@ -371,16 +371,36 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
                 continue;
             }
             log::info!("Resuming the post-call work of {}", folder.display());
-            let resumed_at = chrono::Utc::now();
-            let mut final_ok = true;
-            if needs_final_pass(&app, &folder).await {
-                set_phase(&folder, Phase::Transcribing);
-                final_ok = crate::audio::retranscription::run_final_pass(&app, &folder).await;
-            }
-            set_phase(&folder, Phase::Speakers);
-            attribute_and_release(&app, &folder, busy, final_ok).await;
-            crate::summary::auto::after_final_transcript(&app, &folder, resumed_at).await;
-            post_call_done(&folder);
+            resume_one(&app, &folder, busy).await;
+        }
+    });
+}
+
+async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
+    let resumed_at = chrono::Utc::now();
+    let mut final_ok = true;
+    if needs_final_pass(app, folder).await {
+        set_phase(folder, Phase::Transcribing);
+        final_ok = crate::audio::retranscription::run_final_pass(app, folder).await;
+    }
+    set_phase(folder, Phase::Speakers);
+    attribute_and_release(app, folder, busy, final_ok).await;
+    crate::summary::auto::after_final_transcript(app, folder, resumed_at).await;
+    post_call_done(folder);
+}
+
+/// A crashed recording whose audio was just recovered: the same work as after a stop, as soon
+/// as the frontend has saved its meeting (the recovery dialog does it right after the audio).
+pub(crate) fn finish_recovered<R: Runtime>(app: &AppHandle<R>, folder: PathBuf) {
+    let app = app.clone();
+    let pending = crate::summary::auto::Pending::start(&folder);
+    let in_use = crate::meeting_folder::InUse::start(&folder);
+    let busy = Busy::start(&folder);
+    tauri::async_runtime::spawn(async move {
+        let (_pending, _in_use) = (pending, in_use);
+        wait_for_meeting(&pool(&app), &folder).await;
+        if another_resume(&folder) {
+            resume_one(&app, &folder, busy).await;
         }
     });
 }
