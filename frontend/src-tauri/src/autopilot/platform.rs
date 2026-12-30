@@ -106,6 +106,18 @@ pub fn is_zoom_meeting_window(title: &str) -> bool {
 /// Which meeting platform holds the mic. A browser counts as Meet when a Meet window is the
 /// active tab, or when a Meet session is already running (the user may have switched tab).
 pub fn mic_platform(users: &[AppKind], meet_window: bool, session: Option<Platform>) -> Option<Platform> {
+    // The call being recorded wins as long as its app holds the mic: opening the pre-join of
+    // another app (which takes the mic too) is not the end of this call.
+    let browser = users.iter().any(|k| matches!(k, AppKind::Browser(_)));
+    let held_by_session = match session {
+        Some(Platform::Teams) => users.contains(&AppKind::Teams),
+        Some(Platform::Zoom) => users.contains(&AppKind::Zoom),
+        Some(Platform::Meet) => browser,
+        None => false,
+    };
+    if held_by_session {
+        return session;
+    }
     if users.contains(&AppKind::Teams) {
         Some(Platform::Teams)
     } else if users.contains(&AppKind::Zoom) {
@@ -117,6 +129,20 @@ pub fn mic_platform(users: &[AppKind], meet_window: bool, session: Option<Platfo
     } else {
         None
     }
+}
+
+/// Which platform shows a call window while nobody holds the mic. The session's own comes first:
+/// a Zoom window or a Meet tab left open must not hide the Teams call being recorded (and the
+/// other way round), or the tracker would see that call as gone.
+pub fn window_platform(zoom: bool, meet: bool, teams: bool, session: Option<Platform>) -> Option<Platform> {
+    let shown = |p| match p {
+        Platform::Zoom => zoom,
+        Platform::Meet => meet,
+        Platform::Teams => teams,
+    };
+    session
+        .filter(|p| shown(*p))
+        .or_else(|| [Platform::Zoom, Platform::Meet, Platform::Teams].into_iter().find(|p| shown(*p)))
 }
 
 /// Meeting title from a window title, or None when the title is generic.
@@ -159,6 +185,12 @@ pub fn meeting_title(platform: Platform, window_title: &str) -> Option<String> {
 /// other, or both titles give the same meeting name.
 // ponytail: a view that drops the meeting name from its title (no segment to match) still reads as
 // a new call; telling it apart would need the meeting id, which Teams does not show in the title.
+/// The call named by `reference` is over and another one is on: some window names a meeting and
+/// none of them is that call. With no title to read nothing is known, and the call goes on.
+pub fn another_call(platform: Platform, reference: &str, titles: &[String]) -> bool {
+    !titles.is_empty() && !titles.iter().any(|t| same_call(platform, reference, t))
+}
+
 pub fn same_call(platform: Platform, a: &str, b: &str) -> bool {
     if a.trim() == b.trim() {
         return true;
@@ -189,6 +221,15 @@ pub fn same_call(platform: Platform, a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_meet_window_in_front_does_not_split_the_recording() {
+        let call = "Meet - SAL Contoso - Google Chrome".to_string();
+        let other = "Meet - Retrospettiva - Google Chrome".to_string();
+        assert!(!another_call(Platform::Meet, &call, &[other.clone(), call.clone()]), "the call is still in a window");
+        assert!(another_call(Platform::Meet, &call, &[other]), "only the other meeting is left");
+        assert!(!another_call(Platform::Meet, &call, &[]));
+    }
 
     #[test]
     fn same_meeting_in_an_unknown_view_is_the_same_call() {
@@ -321,5 +362,16 @@ mod tests {
         // Meet session running, user switched to another tab: still Meet.
         assert_eq!(mic_platform(&[browser], false, Some(Platform::Meet)), Some(Platform::Meet));
         assert_eq!(mic_platform(&[], false, Some(Platform::Meet)), None);
+
+        // The session's app keeps the mic: another app taking it too does not end the call.
+        assert_eq!(mic_platform(&[browser, AppKind::Teams], false, Some(Platform::Meet)), Some(Platform::Meet));
+        assert_eq!(mic_platform(&[AppKind::Zoom, AppKind::Teams], false, Some(Platform::Zoom)), Some(Platform::Zoom));
+        assert_eq!(mic_platform(&[AppKind::Teams], false, Some(Platform::Zoom)), Some(Platform::Teams), "Zoom let go: that call is over");
+
+        // No mic: the window of the session's platform is the one that counts.
+        assert_eq!(window_platform(true, true, true, Some(Platform::Teams)), Some(Platform::Teams));
+        assert_eq!(window_platform(true, true, false, Some(Platform::Teams)), Some(Platform::Zoom));
+        assert_eq!(window_platform(false, true, false, None), Some(Platform::Meet));
+        assert_eq!(window_platform(false, false, false, Some(Platform::Meet)), None);
     }
 }

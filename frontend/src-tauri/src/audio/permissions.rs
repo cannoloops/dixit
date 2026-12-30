@@ -154,7 +154,7 @@ pub struct PermissionsStatus {
 }
 
 #[cfg(target_os = "macos")]
-fn microphone_status() -> &'static str {
+pub(crate) fn microphone_status() -> &'static str {
     use cidre::av;
     match av::capture::Device::authorization_status_for_media_type(av::MediaType::audio()) {
         Ok(av::AuthorizationStatus::Authorized) => "authorized",

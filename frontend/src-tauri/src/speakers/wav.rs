@@ -79,7 +79,10 @@ impl WavReader {
                 }
             } else if &header[0..4] == b"data" {
                 let available = file.metadata()?.len().saturating_sub(pos + 8);
-                return Ok(Self { file, data_start: pos + 8, samples: (len.min(available) / 2) as usize });
+                // Length 0: the writer never got to `finish` (Dixit crashed while recording),
+                // the samples are there all the same.
+                let len = if len == 0 { available } else { len.min(available) };
+                return Ok(Self { file, data_start: pos + 8, samples: (len / 2) as usize });
             }
             pos += 8 + len + (len & 1);
         }
@@ -112,6 +115,19 @@ pub fn read_wav_mono_16k(path: &Path) -> Result<Vec<f32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_track_never_finished_is_read_up_to_what_reached_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sys16k.wav");
+        let mut w = WavWriter::create(&path, 16000).unwrap();
+        w.write(&vec![0.25; 16000]).unwrap();
+        w.out.flush().unwrap(); // the crash: no `finish`, the header still says 0 bytes of data
+        drop(w);
+        let mut r = WavReader::open(&path).unwrap();
+        assert_eq!(r.len(), 16000);
+        assert!((r.read_range(15999, 16000).unwrap()[0] - 0.25).abs() < 0.001);
+    }
 
     #[test]
     fn wav_roundtrip() {

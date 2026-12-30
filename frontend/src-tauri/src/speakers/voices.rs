@@ -38,6 +38,30 @@ const MAX_MEETINGS_PER_NAME: usize = 20;
 #[derive(Default, Debug, Serialize, Deserialize)]
 pub struct Voices(BTreeMap<String, BTreeMap<String, Vec<f32>>>);
 
+/// The same for every spelling of one person's name: words in any order and case, without what
+/// Teams adds in brackets ("Rossi Mario (Guest)").
+fn same_person_key(name: &str) -> String {
+    let mut depth = 0;
+    let plain: String = name
+        .chars()
+        .filter(|c| {
+            match c {
+                '(' | '[' => depth += 1,
+                ')' | ']' => {
+                    depth -= 1;
+                    return false;
+                }
+                _ => {}
+            }
+            depth == 0
+        })
+        .collect();
+    let mut words: Vec<String> =
+        plain.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    words.sort();
+    words.join(" ")
+}
+
 impl Voices {
     /// An unreadable file is set aside as `voices.json.corrupt` instead of being overwritten by
     /// the next save: it holds the voices named in every meeting so far.
@@ -69,12 +93,23 @@ impl Voices {
     /// The known name of `voice`, when clearly one; never from `meeting`'s own contribution.
     pub fn recognize(&self, voice: &[f32], meeting: &str) -> Option<String> {
         let voice = centered(voice);
-        let mut scored: Vec<(f32, &str)> = self
-            .0
-            .iter()
-            .filter_map(|(name, prints)| {
-                let print = centered(&mean_voice(prints.iter().filter(|(m, _)| m.as_str() != meeting).map(|(_, p)| p))?);
-                Some((print.iter().zip(&voice).map(|(a, b)| a * b).sum(), name.as_str()))
+        // One person under each way their name is written ("Rossi Mario" from Teams, "Mario
+        // Rossi" from Meet or a rename): as two names their scores were a hair apart, the
+        // margin failed and neither was recognized. The spelling with most meetings is shown.
+        let mut people: BTreeMap<String, (&str, usize, Vec<&Vec<f32>>)> = BTreeMap::new();
+        // A placeholder learned by an older version ("Relatore 1") is nobody's voice.
+        for (name, prints) in self.0.iter().filter(|(name, _)| !super::naming::is_generic(name)) {
+            let person = people.entry(same_person_key(name)).or_insert((name.as_str(), 0, Vec::new()));
+            if prints.len() > person.1 {
+                (person.0, person.1) = (name.as_str(), prints.len());
+            }
+            person.2.extend(prints.iter().filter(|(m, _)| m.as_str() != meeting).map(|(_, p)| p));
+        }
+        let mut scored: Vec<(f32, &str)> = people
+            .values()
+            .filter_map(|(name, _, prints)| {
+                let print = centered(&mean_voice(prints.iter().copied())?);
+                Some((print.iter().zip(&voice).map(|(a, b)| a * b).sum(), *name))
             })
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -118,6 +153,26 @@ mod tests {
         assert_eq!(m.recognize(&voice(0, 6, 0.2), "2026-10-02 SAL").as_deref(), Some("Rossi Mario"));
         assert_eq!(m.recognize(&voice(1, 5, 0.2), "2026-10-02 SAL").as_deref(), Some("Bianchi Anna"));
         assert_eq!(m.recognize(&voice(2, 7, 0.1), "2026-10-02 SAL"), None); // a stranger
+    }
+
+    #[test]
+    fn a_name_written_both_ways_is_still_one_person() {
+        assert_eq!(same_person_key("Rossi Mario"), same_person_key("mario ROSSI (Guest)"));
+        assert_ne!(same_person_key("Rossi Mario"), same_person_key("Rossi Maria"));
+        let mut m = Voices::default();
+        m.learn("2026-10-01 SAL", &[("Rossi Mario".into(), voice(0, 7, 0.1)), ("Bianchi Anna".into(), voice(1, 7, 0.1))]);
+        m.learn("2026-10-02 SAL", &[("Rossi Mario".into(), voice(0, 6, 0.1))]);
+        m.learn("2026-10-03 Meet", &[("Mario Rossi".into(), voice(0, 5, 0.1))]); // the same voice, from Meet
+        assert_eq!(m.recognize(&voice(0, 6, 0.2), "2026-10-04 SAL").as_deref(), Some("Rossi Mario"));
+        assert_eq!(m.recognize(&voice(1, 5, 0.2), "2026-10-04 SAL").as_deref(), Some("Bianchi Anna"));
+    }
+
+    #[test]
+    fn a_placeholder_already_in_the_memory_names_nobody() {
+        let mut m = Voices::default();
+        m.learn("2026-10-01 SAL", &[("Relatore 1".into(), voice(0, 7, 0.1)), ("Bianchi Anna".into(), voice(1, 7, 0.1))]);
+        assert_eq!(m.recognize(&voice(0, 6, 0.2), "2026-10-02 SAL"), None);
+        assert_eq!(m.recognize(&voice(1, 5, 0.2), "2026-10-02 SAL").as_deref(), Some("Bianchi Anna"));
     }
 
     #[test]

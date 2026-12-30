@@ -120,11 +120,15 @@ pub enum Switched {
 
 const PANEL_DELAY: std::time::Duration = std::time::Duration::from_millis(700);
 
+/// The error of a look that found no Meet tab in front (another tab, another app): it costs
+/// nothing and says nothing about the call, so it is not one of the counted tries.
+pub const NO_MEET_TAB: &str = "no Meet tab in front";
+
 /// Switches Meet's captions on unless they already are: the switch right away if on screen,
 /// else through the "Sottotitoli e traduzione" panel, closed again if it stays open.
 /// Errors when no switch is found.
 pub fn enable_captions() -> anyhow::Result<Switched> {
-    let (pid, window) = meet_window().ok_or_else(|| anyhow::anyhow!("no Meet tab in front"))?;
+    let (pid, window) = meet_window().ok_or_else(|| anyhow::anyhow!(NO_MEET_TAB))?;
     enable_web_accessibility(pid);
     let mut opened = None;
     let state = match captions_state(&window) {
@@ -216,7 +220,7 @@ pub enum LanguageSet {
 /// presses the first matching option (the most specific role first), checks the value, and
 /// escapes when it can't. Needs captions on (the menu sits next to them).
 pub fn set_meeting_language(names: &[&str]) -> anyhow::Result<LanguageSet> {
-    let (pid, window) = meet_window().ok_or_else(|| anyhow::anyhow!("no Meet tab in front"))?;
+    let (pid, window) = meet_window().ok_or_else(|| anyhow::anyhow!(NO_MEET_TAB))?;
     let mut opened_settings = false;
     let combo = match language_box(&window) {
         Some(c) => c,

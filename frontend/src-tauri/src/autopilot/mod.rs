@@ -146,9 +146,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                     // Whole window titles: the view (compact, pre-join, any language) changes the
                     // title of the same call, so only `same_call` says when the call changed. The
                     // first title stays the reference, so small steps can't drift into another call.
-                    let title = blocking(move || probe::call_window_title(p)).await.flatten();
-                    match (&identity, title) {
-                        (Some((ip, it)), Some(t)) if *ip == p && !platform::same_call(p, it, &t) => {
+                    let titles = blocking(move || probe::call_window_titles(p)).await.unwrap_or_default();
+                    match (&identity, titles.first().cloned()) {
+                        (Some((ip, it)), Some(t)) if *ip == p && platform::another_call(p, it, &titles) => {
                             // Meeting names only: the whole window title may carry the user's address.
                             let (a, b) = (platform::meeting_title(p, it), platform::meeting_title(p, &t));
                             log::info!("Autopilot: {a:?} became {b:?}, treating it as a new call");

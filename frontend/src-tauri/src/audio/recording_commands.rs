@@ -236,6 +236,17 @@ fn map_recording_start_error<R: Runtime>(
 
 const START_FAILED: &str = "Failed to start recording";
 
+/// The microphone check failed. With the permission granted (macOS says so) it is the device
+/// that is not ready (Bluetooth headphones still connecting, no audio within 5 s): worth another
+/// attempt. Otherwise it is the permission, and a retry changes nothing.
+fn microphone_error(permission_granted: bool, error: &str) -> String {
+    if permission_granted {
+        format!("{START_FAILED}: microphone not ready: {error}")
+    } else {
+        format!("Microphone access required: {error}")
+    }
+}
+
 /// The start failed on the audio devices (one still connecting, a stream that did not open): a
 /// later attempt can work. A missing model or a refused permission fail the same way every time.
 pub(crate) fn start_may_work_later(error: &str) -> bool {
@@ -430,7 +441,7 @@ async fn prepare_audio_for_recording(
 
     if let Err(e) = super::devices::verify_microphone_access().await {
         error!("Microphone access verification failed: {}", e);
-        return Err(format!("Microphone access required: {}", e));
+        return Err(microphone_error(super::permissions::microphone_status() == "authorized", &e.to_string()));
     }
     Ok(())
 }
@@ -531,6 +542,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
+    AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
     let started = manager.start_recording(microphone_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
@@ -678,6 +690,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
+    AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
     let started = manager.start_recording(mic_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
@@ -850,7 +863,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
         // merged and the meeting saved before the exit gives up, and the final pass rewrites
         // the text from the audio at the next start anyway.
-        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst))).await {
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), AUDIO_SAVED.load(Ordering::SeqCst))).await {
             Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
@@ -1172,6 +1185,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     // The frontend saves the meeting's row a few seconds after this event: quitting waits for it.
     if let Some(folder) = meeting_folder.as_ref().filter(|f| !crate::autopilot::is_cancelled(f)) {
         *ROW_EXPECTED.lock().unwrap() = Some((folder.to_string_lossy().to_string(), std::time::Instant::now()));
+        crate::speakers::mark_post_call(folder);
     }
 
     // Emit final stop event with folder_path and meeting_name for frontend to save
@@ -1207,8 +1221,18 @@ const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180)
 /// Dixit is quitting: the stop tail keeps its waits short enough to fit in `EXIT_STOP_LIMIT`.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
-fn live_queue_limit(exiting: bool) -> std::time::Duration {
-    std::time::Duration::from_secs(if exiting { 60 } else { 600 })
+/// The recording in progress saves its audio («Salva le registrazioni audio»).
+static AUDIO_SAVED: AtomicBool = AtomicBool::new(true);
+
+/// Quitting, the live text still in the queue can wait for the final pass at the next start,
+/// which needs the saved audio. Without it that text exists nowhere else: the queue gets all the
+/// time the exit allows.
+fn live_queue_limit(exiting: bool, audio_saved: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(match (exiting, audio_saved) {
+        (false, _) => 600,
+        (true, true) => 60,
+        (true, false) => 110,
+    })
 }
 
 /// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
@@ -1249,6 +1273,13 @@ fn row_expected(now: std::time::Instant) -> Option<String> {
         .as_ref()
         .filter(|(_, stopped)| now.saturating_duration_since(*stopped) < ROW_EXPECTED_FOR)
         .map(|(folder, _)| folder.clone())
+}
+
+/// The folder whose row is awaited before quitting, asked once the stop is over. A stop already
+/// in its tail when the quit came had taken the manager (no folder to read) and names its
+/// meeting only at its end: read before, the folder was missing, or the meeting before's.
+fn folder_after_stop(read_before: Option<String>) -> Option<String> {
+    row_expected(std::time::Instant::now()).or(read_before)
 }
 
 /// Quitting now would lose something: a recording in progress, or one just stopped and not yet
@@ -1313,7 +1344,7 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
         return;
     }
-    let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
+    let (Some(folder), Some(state)) = (folder_after_stop(folder), app.try_state::<crate::state::AppState>()) else { return };
     let pool = state.db_manager.pool().clone();
     if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
         .await
@@ -1385,7 +1416,13 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     // Access the recording manager and resume it
     let manager_guard = RECORDING_MANAGER.lock().unwrap();
     if let Some(manager) = manager_guard.as_ref() {
+        // Where on the transcript the pause sits and how long it lasted: what runs on the clock
+        // (Teams' own transcript) needs it to stay with the words said after the pause.
+        let pause = (manager.get_meeting_folder(), manager.get_active_recording_duration(), manager.get_current_pause_duration());
         manager.resume_recording().map_err(|e| e.to_string())?;
+        if let (Some(folder), Some(at), Some(secs)) = pause {
+            crate::speakers::attribution::record_pause(&folder, at, secs);
+        }
 
         // Emit resume event to frontend
         app.emit(
@@ -1985,6 +2022,9 @@ pub(crate) mod tests {
         let device = format!("{START_FAILED}: no input device");
         assert!(start_may_work_later(&device));
         assert!(!start_may_work_later("Microphone access required: denied"));
+        // Headphones still connecting: the same check fails, with the permission granted.
+        assert!(start_may_work_later(&microphone_error(true, "Cannot start microphone: device busy")));
+        assert!(!start_may_work_later(&microphone_error(false, "Microphone permission not granted.")));
         assert!(!start_may_work_later(TRANSCRIPTION_RUNTIME_START_ERROR_CODE));
         assert!(!start_may_work_later("Recording already in progress"));
     }
@@ -2025,7 +2065,10 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn quitting_cuts_short_the_wait_for_the_live_queue() {
         use std::time::Duration;
-        assert!(live_queue_limit(true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        assert!(live_queue_limit(true, true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        // Without saved audio no final pass will redo that text: it gets the time the exit allows.
+        assert!(live_queue_limit(true, false) > live_queue_limit(true, true));
+        assert!(live_queue_limit(true, false) + Duration::from_secs(60) < EXIT_STOP_LIMIT);
         // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
         let ended = Arc::new(AtomicBool::new(false));
         struct OnDrop(Arc<AtomicBool>);
@@ -2046,13 +2089,30 @@ pub(crate) mod tests {
             quit.store(true, Ordering::SeqCst);
         });
         let started = std::time::Instant::now();
-        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false) };
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, true) };
         assert!(wait_for_live_queue(worker, limit).await.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
         // A worker that finishes is simply awaited.
         assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
+    }
+
+    #[test]
+    fn quitting_during_a_stop_waits_for_the_meeting_that_stop_ends_with() {
+        let _flags = FLAGS.blocking_lock();
+        // Quit while the stop is in its tail: nothing to read yet.
+        *ROW_EXPECTED.lock().unwrap() = None;
+        let read_before = row_expected(std::time::Instant::now());
+        assert_eq!(read_before, None);
+        // The tail ends and names its meeting.
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 2".to_string(), std::time::Instant::now()));
+        assert_eq!(folder_after_stop(read_before).as_deref(), Some("/rec/Call 2"));
+        // The meeting before, stopped less than a minute ago, is not the one awaited.
+        assert_eq!(folder_after_stop(Some("/rec/Call 1".to_string())).as_deref(), Some("/rec/Call 2"));
+        // A stop from here (the manager still had the folder) that names nothing keeps it.
+        *ROW_EXPECTED.lock().unwrap() = None;
+        assert_eq!(folder_after_stop(Some("/rec/Call 3".to_string())).as_deref(), Some("/rec/Call 3"));
     }
 
     #[test]
