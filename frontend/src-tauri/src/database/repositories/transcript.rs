@@ -143,3 +143,65 @@ impl TranscriptsRepository {
         Ok(folder.flatten())
     }
 }
+
+#[cfg(test)]
+mod speaker_tests {
+    use super::*;
+    use sqlx::sqlite::SqlitePoolOptions;
+
+    async fn pool() -> SqlitePool {
+        let p = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        for sql in [
+            "CREATE TABLE meetings (id TEXT PRIMARY KEY, title TEXT, created_at TEXT, updated_at TEXT, folder_path TEXT)",
+            "CREATE TABLE transcripts (id TEXT PRIMARY KEY, meeting_id TEXT, transcript TEXT, timestamp TEXT, audio_start_time REAL, audio_end_time REAL, duration REAL, speaker TEXT)",
+            "INSERT INTO meetings VALUES ('m1', 'Sprint', '', '', '/rec/sprint')",
+            "INSERT INTO transcripts VALUES ('t1', 'm1', 'ciao', '', 1.0, 2.0, 1.0, NULL)",
+            "INSERT INTO transcripts VALUES ('t2', 'm1', 'come va', '', 2.5, 4.0, 1.5, NULL)",
+        ] {
+            sqlx::query(sql).execute(&p).await.unwrap();
+        }
+        p
+    }
+
+    async fn speakers(p: &SqlitePool) -> Vec<Option<String>> {
+        sqlx::query_scalar("SELECT speaker FROM transcripts ORDER BY audio_start_time").fetch_all(p).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn sets_speakers_by_folder_and_start_time() {
+        let p = pool().await;
+        let n = TranscriptsRepository::set_speakers_for_folder(&p, "/rec/sprint", &[(1.0, "A".into()), (2.5, "B".into())])
+            .await
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(speakers(&p).await, vec![Some("A".into()), Some("B".into())]);
+        let none = TranscriptsRepository::set_speakers_for_folder(&p, "/other", &[(1.0, "X".into())]).await.unwrap();
+        assert_eq!(none, 0);
+    }
+
+    #[tokio::test]
+    async fn renames_speaker_and_finds_folder() {
+        let p = pool().await;
+        TranscriptsRepository::set_speakers_for_folder(&p, "/rec/sprint", &[(1.0, "A".into()), (2.5, "A".into())]).await.unwrap();
+        assert_eq!(TranscriptsRepository::rename_speaker(&p, "m1", "A", "Rossi Mario").await.unwrap(), 2);
+        assert_eq!(speakers(&p).await, vec![Some("Rossi Mario".into()); 2]);
+        assert_eq!(TranscriptsRepository::folder_for_meeting(&p, "m1").await.unwrap().as_deref(), Some("/rec/sprint"));
+    }
+}
+
+#[cfg(test)]
+mod started_at_tests {
+    use super::started_at;
+
+    #[test]
+    fn reads_recording_start_from_metadata() {
+        let dir = std::env::temp_dir().join(format!("dixit-started-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("metadata.json"), r#"{"created_at":"2026-10-23T13:18:05+00:00"}"#).unwrap();
+        let t = started_at(dir.to_str()).unwrap();
+        assert_eq!(t.to_rfc3339(), "2026-10-23T13:18:05+00:00");
+        assert!(started_at(Some("/nonexistent/dixit")).is_none());
+        assert!(started_at(None).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

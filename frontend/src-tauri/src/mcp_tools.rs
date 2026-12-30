@@ -435,15 +435,20 @@ pub async fn sidebar_search(pool: &SqlitePool, q: &str) -> Result<Vec<Hit>, Stri
     if q.is_empty() {
         return Ok(vec![]);
     }
-    let query_vec = if !crate::embedding::is_loaded() {
+    let by_words = sidebar_hits(pool, q, None).await?;
+    if by_words.len() >= SIDEBAR_FEW {
+        return Ok(by_words);
+    }
+    if !crate::embedding::is_loaded() {
         if let Some(dir) = search::model_dir() {
             tokio::task::spawn_blocking(move || crate::embedding::with_embedder(&dir, |_| Ok(())));
         }
-        None
-    } else {
-        embed_query(q).await.ok()
-    };
-    sidebar_hits(pool, q, query_vec).await
+        return Ok(by_words);
+    }
+    match embed_query(q).await {
+        Ok(v) => sidebar_hits(pool, q, Some(v)).await,
+        Err(_) => Ok(by_words),
+    }
 }
 
 async fn sidebar_hits(pool: &SqlitePool, q: &str, query_vec: Option<Vec<f32>>) -> Result<Vec<Hit>, String> {
