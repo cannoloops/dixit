@@ -463,6 +463,8 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
     let mut results = Vec::with_capacity(hits.len());
     for h in &hits {
         // Lines come in this order in get_meeting too, so the count is the line's index there.
+        // A note sits between two lines and a page holds the notes from its first line on: the
+        // page to read starts at the line before the note.
         let line = match h.start_ms {
             Some(ms) => Some(
                 sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND ROUND(COALESCE(audio_start_time, 0) * 1000) < ?")
@@ -470,8 +472,10 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
                     .bind(ms)
                     .fetch_one(pool)
                     .await
-                    .map_err(db_err)?,
-            ),
+                    .map_err(db_err)?
+                    - i64::from(h.kind == "note"),
+            )
+            .map(|line| line.max(0)),
             None => None,
         };
         results.push(hit_json(h, &meetings, line));
@@ -677,9 +681,11 @@ mod tests {
         let r: Value = serde_json::from_str(&run_search(&p, "luglio", "classic", 10, None, none()).await.unwrap()).unwrap();
         assert_eq!((r["results"][0]["kind"].clone(), r["results"][0]["at"].clone()), (json!("summary"), Value::Null));
         assert_eq!(r["results"][0]["transcript_offset"], Value::Null);
-        // a hit says where to open the transcript: the note (6 s) sits before the third line (9 s)
+        // a hit says where to open the transcript: the note (6 s) is in the page that starts at the line before it
         let r: Value = serde_json::from_str(&run_search(&p, "budget", "classic", 10, None, none()).await.unwrap()).unwrap();
-        assert_eq!(r["results"][0]["transcript_offset"], 2);
+        assert_eq!(r["results"][0]["transcript_offset"], 1);
+        let m = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": 1})).await);
+        assert!(m["notes"].as_array().unwrap().iter().any(|n| n["text"].as_str().unwrap().contains("budget")), "{m}");
         let r: Value = serde_json::from_str(&run_search(&p, "lento", "classic", 10, None, none()).await.unwrap()).unwrap();
         let at = r["results"][0]["transcript_offset"].as_u64().unwrap();
         let m = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": at})).await);
