@@ -366,6 +366,11 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
             })
             .collect();
         for (folder, _pending, _in_use, busy) in queue {
+            // Deleted while it waited behind the others: not attributed, not taught to the
+            // voice memory, and the queue does not stop two minutes for its missing row.
+            if own_meetings(&pool(&app), vec![folder.clone()]).await.is_empty() {
+                continue;
+            }
             if !another_resume(&folder) {
                 log::warn!("Post-call work of {} left unfinished after {POST_CALL_ATTEMPTS} resumes", folder.display());
                 continue;
