@@ -7,6 +7,9 @@ use serde::{Serialize, Deserialize};
 
 use super::ffmpeg::find_ffmpeg_path;
 
+/// Opens the error of a `finalize` with nothing recorded yet; the stop tells it from a failed save.
+pub const NO_CHECKPOINTS: &str = "No audio checkpoints";
+
 /// One `file` line of an FFmpeg concat list. The path goes inside single quotes, so every `'`
 /// in it (a meeting title like "Kick-off dell'anno") becomes `'\''`: close, escaped quote, reopen.
 fn concat_list_line(path: &Path) -> String {
@@ -143,7 +146,7 @@ impl IncrementalAudioSaver {
         }
 
         if self.checkpoint_count == 0 {
-            return Err(anyhow!("No audio checkpoints to merge - recording may have failed"));
+            return Err(anyhow!("{NO_CHECKPOINTS} to merge - recording may have failed"));
         }
 
         // Merge all checkpoints using FFmpeg concat

@@ -130,6 +130,10 @@ where
     }
 }
 
+/// False for a recording stopped or cancelled before its first checkpoint: no audio is missing.
+fn audio_was_expected(save_error: &str) -> bool {
+    !save_error.contains(super::incremental_saver::NO_CHECKPOINTS)
+}
 
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
@@ -1129,7 +1133,9 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
                     "⚠️ Error during recording cleanup (transcripts preserved): {}",
                     e
                 );
-                // Don't fail shutdown - transcripts are already preserved - but say it.
+                // Don't fail shutdown - transcripts are already preserved - but say it, unless
+                // the recording was stopped or cancelled before its first piece of audio.
+                if audio_was_expected(&e.to_string()) {
                 let folder = meeting_folder
                     .as_ref()
                     .and_then(|f| f.file_name())
@@ -1145,6 +1151,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
                     crate::i18n::tr("Audio della registrazione non salvato", "Recording audio not saved"),
                     &body,
                 );
+                }
             }
             Err(_) => {
                 warn!("⏱️ File I/O timeout (5 minutes) reached during save, continuing shutdown");
@@ -1924,4 +1931,9 @@ mod tests {
         assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
     }
 
+    #[test]
+    fn a_recording_without_audio_yet_is_not_reported_as_unsaved() {
+        assert!(!audio_was_expected("Failed to finalize audio: No audio checkpoints to merge - recording may have failed"));
+        assert!(audio_was_expected("Failed to finalize audio: FFmpeg concat failed: No space left on device"));
+    }
 }
