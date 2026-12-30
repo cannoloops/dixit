@@ -47,9 +47,9 @@ function formatDuration(seconds: number): string {
 
 // Sidebar controls.
 const railItem =
-  'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-rail-foreground transition-colors duration-150 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-rail-muted';
+  'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-rail-foreground transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-rail-muted';
 const railIcon =
-  'flex h-8 w-8 items-center justify-center rounded-sm text-rail-muted transition-colors duration-150 hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4';
+  'flex h-8 w-8 items-center justify-center rounded-sm text-rail-muted transition-colors duration-150 hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-rail-accent focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4';
 
 const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -508,7 +508,7 @@ const Sidebar: React.FC = () => {
                 onClick={() => openMeeting(meeting)}
                 aria-current={currentMeeting?.id === meeting.id ? 'page' : undefined}
                 className={cn(
-                  'flex w-full flex-col gap-0.5 rounded-sm px-2 py-1 text-left transition-colors duration-150 group-hover:pr-9 group-has-focus-visible:pr-9 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+                  'flex w-full flex-col gap-0.5 rounded-sm px-2 py-1 text-left transition-colors duration-150 group-hover:pr-9 group-has-focus-visible:pr-9 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
                   currentMeeting?.id === meeting.id && 'bg-rail-active'
                 )}
               >
@@ -638,14 +638,14 @@ const Sidebar: React.FC = () => {
           aria-current={isActive ? 'page' : undefined}
           aria-pressed={selectedIds.size > 0 ? isSelected : undefined}
           className={cn(
-            'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-rail-foreground transition-colors duration-150 group-hover:pr-16 group-has-focus-visible:pr-16 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+            'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-rail-foreground transition-colors duration-150 group-hover:pr-16 group-has-focus-visible:pr-16 focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
             isSelected
               ? 'bg-rail-accent/25 hover:bg-rail-accent/30'
               : isActive ? 'bg-rail-active' : 'hover:bg-rail-active',
             isActive && 'font-medium'
           )}
         >
-          <span className="w-10 shrink-0 text-xs tabular-nums text-rail-muted">{time}</span>
+          <span className={cn('w-10 shrink-0 text-xs tabular-nums', isSelected ? 'text-rail-foreground' : 'text-rail-muted')}>{time}</span>
           <span className="min-w-0 flex-1 truncate" title={meeting.title}>{meetingDisplayTitle(meeting.title)}</span>
           {meeting.unnamed_speakers && (
             <span
@@ -655,7 +655,7 @@ const Sidebar: React.FC = () => {
             />
           )}
           {meeting.duration_secs ? (
-            <span className="shrink-0 text-xs tabular-nums text-rail-muted group-hover:hidden group-has-focus-visible:hidden">
+            <span className={cn('shrink-0 text-xs tabular-nums group-hover:hidden group-has-focus-visible:hidden', isSelected ? 'text-rail-foreground' : 'text-rail-muted')}>
               {formatDuration(meeting.duration_secs)}
             </span>
           ) : null}
@@ -788,7 +788,7 @@ const Sidebar: React.FC = () => {
             onClick={() => router.push('/')}
             aria-label={t('openLive')}
             className={cn(
-              'mb-1 flex w-full flex-col items-start gap-1 rounded-sm px-2 py-1.5 text-left transition-colors duration-150 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+              'mb-1 flex w-full flex-col items-start gap-1 rounded-sm px-2 py-1.5 text-left transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
               pathname === '/' && 'bg-rail-active'
             )}
           >

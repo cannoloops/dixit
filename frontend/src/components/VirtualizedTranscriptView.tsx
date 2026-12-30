@@ -411,7 +411,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     };
 
     const partialLine = partial && (
-        <div className="opacity-50">
+        <div className="italic text-muted-foreground [&_p]:text-muted-foreground">
             <TranscriptLine
                 segment={{ id: 'partial', timestamp: partial.start, text: partial.text }}
                 visibleText={partial.text}
