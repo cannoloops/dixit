@@ -79,7 +79,7 @@ impl SidecarManager {
         Ok(Self::with_helper(Self::resolve_helper_binary()?))
     }
 
-    fn with_helper(helper_binary_path: PathBuf) -> Self {
+    pub(super) fn with_helper(helper_binary_path: PathBuf) -> Self {
 
         // Get idle timeout from env var or use default
         let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")

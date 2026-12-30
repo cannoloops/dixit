@@ -230,7 +230,18 @@ async fn run_generation(
     timeout: Duration,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<String> {
-    let _turn = GENERATION_TURN.lock().await;
+    // A request cancelled while it waits for its turn leaves at once, and never starts the sidecar.
+    let cancelled_in_queue = || anyhow!("Generation cancelled while waiting for its turn");
+    let _turn = match cancellation_token {
+        Some(token) => tokio::select! {
+            turn = GENERATION_TURN.lock() => turn,
+            _ = token.cancelled() => return Err(cancelled_in_queue()),
+        },
+        None => GENERATION_TURN.lock().await,
+    };
+    if cancellation_token.is_some_and(|t| t.is_cancelled()) {
+        return Err(cancelled_in_queue());
+    }
 
     // Ensure sidecar is running with this model
     manager.ensure_running(model_path).await?;
@@ -357,6 +368,25 @@ done
         let second = second.expect("second request must not hit the dying sidecar");
         assert!(second.contains(r#""text":"B""#), "{second}");
         manager.shutdown().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_request_cancelled_in_the_queue_leaves_without_starting_the_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(SidecarManager::with_helper(fake_helper(dir.path())));
+        let token = CancellationToken::new();
+        let busy = GENERATION_TURN.lock().await; // another generation is running
+        let queued = {
+            let (manager, token, model) = (manager.clone(), token.clone(), dir.path().join("model.gguf"));
+            tokio::spawn(async move { run_generation(&manager, model, "{}".into(), Duration::from_secs(10), Some(&token)).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        token.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(2), queued).await.expect("must not wait for the turn").unwrap();
+        drop(busy);
+        assert!(result.unwrap_err().to_string().contains("waiting for its turn"));
+        assert!(!manager.is_healthy(), "the sidecar must not have been started");
     }
 
     use super::*;
