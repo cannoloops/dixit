@@ -695,6 +695,7 @@ async fn run_import<R: Runtime>(
         warn!("Failed to write metadata.json: {}", e);
     }
 
+    crate::search::kick(); // searchable now, not at the next round of the index
     emit_progress(&app, "complete", 100, "Import complete");
 
     Ok(ImportResult {
