@@ -45,7 +45,7 @@ pub fn definitions() -> Vec<Value> {
                 "include_notes": {"type": "boolean", "description": "Include the user's notes (default true)"},
                 "include_transcript": {"type": "boolean", "description": "Include the transcript (default true); false for metadata, summary and notes only"},
                 "transcript_offset": {"type": "integer", "description": "First transcript line to return (default 0); continue with `next_transcript_offset` from the reply"},
-                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages)"},
+                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). In markdown only the first page has the header and the summary: later pages are transcript lines to append"},
                 "format": {"type": "string", "enum": ["json", "markdown"], "description": "Default json"}
             }, "required": ["id"]},
             "annotations": read_only,
@@ -55,7 +55,8 @@ pub fn definitions() -> Vec<Value> {
             "description": "Search what was said in all meetings (transcripts, the user's notes and summaries). \
                 `classic` finds words, \"quoted phrases\" and word starts, ignoring accents; `smart` finds passages by \
                 meaning (\"performance problems\" finds \"the system is slow\"); `hybrid` (default) merges both. Each result \
-                has the meeting, the instant in it (mm:ss from the start) and an excerpt; fetch the rest with get_meeting.",
+                has the meeting, the instant in it (mm:ss from the start) and an excerpt; to read what was said around it call \
+                get_meeting with the result's `transcript_offset` (the transcript line it starts at; null for a summary).",
             "inputSchema": {"type": "object", "properties": {
                 "query": {"type": "string"},
                 "mode": {"type": "string", "enum": ["classic", "smart", "hybrid"], "description": "Default hybrid"},
@@ -205,8 +206,10 @@ impl Page {
             Some(n) => (from + n).min(total),
             None => {
                 let (mut chars, mut to) = (0, from);
-                while to < total && (to == from || chars < TRANSCRIPT_CHARS) {
-                    chars += lines[to].text.len() + 8;
+                // The whole line as the reply carries it: on short lines the times and the
+                // speaker weigh more than the text, and pages came out at twice the budget.
+                while to < total && (to == from || chars + line_json(&lines[to]).to_string().len() <= TRANSCRIPT_CHARS) {
+                    chars += line_json(&lines[to]).to_string().len() + 1;
                     to += 1;
                 }
                 to
@@ -231,6 +234,10 @@ impl Page {
     }
 }
 
+fn line_json(l: &library::Line) -> Value {
+    json!({"start": (l.start * 100.0).round() / 100.0, "end": (l.end * 100.0).round() / 100.0, "at": clock(l.start), "speaker": l.speaker, "text": l.text})
+}
+
 fn note_json(n: &Note) -> Value {
     json!({"id": n.id, "at": clock(n.offset_ms as f64 / 1000.0), "offset_ms": n.offset_ms, "text": n.text, "created_at": n.created_at})
 }
@@ -239,10 +246,7 @@ fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value 
     let mut v = brief_json(&m.brief);
     v["summary"] = json!(m.summary);
     if let Some(p) = page {
-        v["transcript"] = m.lines[p.from..p.to]
-            .iter()
-            .map(|l| json!({"start": (l.start * 100.0).round() / 100.0, "end": (l.end * 100.0).round() / 100.0, "at": clock(l.start), "speaker": l.speaker, "text": l.text}))
-            .collect();
+        v["transcript"] = m.lines[p.from..p.to].iter().map(line_json).collect();
         v["transcript_offset"] = json!(p.from);
         v["transcript_total"] = json!(p.total);
         v["next_transcript_offset"] = json!(p.next());
@@ -257,6 +261,12 @@ fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value 
 fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Page>) -> String {
     let tr = |a: &'static str, b: &'static str| if it { a } else { b };
     let b = &m.brief;
+    // A later page of the transcript is only its lines: pages joined one after the other make
+    // one document, with the header and the summary once.
+    let first_page = page.is_none_or(|p| p.from == 0);
+    if !first_page {
+        return transcript_markdown(m, include_notes, it, page.expect("a later page has a page"), String::new());
+    }
     let mut md = format!("# {}\n\n", b.title.trim());
     md.push_str(&format!("- **{}:** {}\n", tr("Data", "Date"), b.created_at.with_timezone(&Local).format("%Y-%m-%d %H:%M")));
     if b.duration_secs >= 1.0 {
@@ -283,6 +293,12 @@ fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Pa
         return md;
     };
     md.push_str(&format!("\n## {}\n", tr("Trascrizione", "Transcript")));
+    transcript_markdown(m, include_notes, it, page, md)
+}
+
+/// Appends the turns of the page, with the notes at their instant, to `md`.
+fn transcript_markdown(m: &Meeting, include_notes: bool, it: bool, page: &Page, mut md: String) -> String {
+    let tr = |a: &'static str, b: &'static str| if it { a } else { b };
     let notes: Vec<&Note> = if include_notes { m.notes.iter().filter(|n| page.holds(n)).collect() } else { vec![] };
     let mut notes = notes.into_iter().peekable();
     let write_notes_before = |md: &mut String, notes: &mut std::iter::Peekable<std::vec::IntoIter<&Note>>, at: f64| {
@@ -331,9 +347,11 @@ fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Pa
     md
 }
 
-fn hit_json(h: &Hit, meetings: &[Brief]) -> Value {
+/// `line` is the index of the transcript line the hit starts at (None for a summary).
+fn hit_json(h: &Hit, meetings: &[Brief], line: Option<i64>) -> Value {
     let b = meetings.iter().find(|b| b.id == h.meeting_id);
     json!({
+        "transcript_offset": line,
         "meeting_id": h.meeting_id,
         "meeting_title": b.map(|b| b.title.as_str()),
         "meeting_date": b.map(|b| b.created_at.to_rfc3339()),
@@ -392,7 +410,23 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
         _ => search::fuse(vec![classic, smart], limit),
     };
     let meetings = library::briefs(pool).await.map_err(db_err)?;
-    Ok(json!({"mode": mode, "warning": warning, "results": hits.iter().map(|h| hit_json(h, &meetings)).collect::<Vec<_>>()}).to_string())
+    let mut results = Vec::with_capacity(hits.len());
+    for h in &hits {
+        // Lines come in this order in get_meeting too, so the count is the line's index there.
+        let line = match h.start_ms {
+            Some(ms) => Some(
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND ROUND(COALESCE(audio_start_time, 0) * 1000) < ?")
+                    .bind(&h.meeting_id)
+                    .bind(ms)
+                    .fetch_one(pool)
+                    .await
+                    .map_err(db_err)?,
+            ),
+            None => None,
+        };
+        results.push(hit_json(h, &meetings, line));
+    }
+    Ok(json!({"mode": mode, "warning": warning, "results": results}).to_string())
 }
 
 #[cfg(test)]
@@ -510,6 +544,40 @@ mod tests {
         assert!(meeting_markdown(&library::load(&p, "m1").await.unwrap().unwrap(), true, false, Some(&Page::new(&library::load(&p, "m1").await.unwrap().unwrap().lines, 0, None))).contains("## Transcript\n"));
     }
 
+    /// Short lines: the times and the speaker of each one count towards the page, and in
+    /// markdown the header and the summary come once.
+    #[tokio::test]
+    async fn pages_stay_within_the_budget_and_markdown_pages_join_into_one_document() {
+        let p = pool().await;
+        let lines: Vec<(f64, &str, &str)> = (0..900).map(|i| (i as f64 * 2.0, if i % 2 == 0 { "Rossi" } else { "Bianchi" }, "sì")).collect();
+        meeting(&p, "m1", "Lunga", "2026-10-23T10:00:00+00:00", &lines).await;
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, result) VALUES ('m1', 'completed', ?)")
+            .bind(json!({"markdown": "**Decisioni**\n\nSi rilascia."}).to_string())
+            .execute(&p)
+            .await
+            .unwrap();
+        let (mut offset, mut pages, mut document) = (0, 0, String::new());
+        loop {
+            let args = json!({"id": "m1", "transcript_offset": offset});
+            let reply = call(&p, "get_meeting", &args).await.unwrap().unwrap();
+            let m: Value = serde_json::from_str(&reply).unwrap();
+            assert!(m["transcript"].to_string().len() <= TRANSCRIPT_CHARS, "page of {} characters", m["transcript"].to_string().len());
+            let mut args = args;
+            args["format"] = json!("markdown");
+            let md = call(&p, "get_meeting", &args).await.unwrap().unwrap();
+            assert_eq!(md.starts_with("# Lunga"), offset == 0);
+            document.push_str(&md);
+            pages += 1;
+            match m["next_transcript_offset"].as_u64() {
+                Some(n) => offset = n,
+                None => break,
+            }
+        }
+        assert!(pages > 2, "{pages} pages");
+        assert_eq!((document.matches("# Lunga").count(), document.matches("Si rilascia.").count(), document.matches("## Trascrizione").count()), (1, 1, 1));
+        assert_eq!(document.matches("sì").count(), 900);
+    }
+
     #[test]
     fn markdown_puts_a_note_inside_a_turn_when_its_instant_falls_between_lines() {
         let line = |start: f64, text: &str| library::Line { start, end: start + 1.0, speaker: Some("Rossi".into()), text: text.into() };
@@ -535,6 +603,14 @@ mod tests {
         assert_eq!((r["results"][0]["meeting_title"].clone(), r["results"][0]["at"].clone()), (json!("Sprint review"), json!("00:06")));
         let r: Value = serde_json::from_str(&run_search(&p, "luglio", "classic", 10, None, none()).await.unwrap()).unwrap();
         assert_eq!((r["results"][0]["kind"].clone(), r["results"][0]["at"].clone()), (json!("summary"), Value::Null));
+        assert_eq!(r["results"][0]["transcript_offset"], Value::Null);
+        // a hit says where to open the transcript: the note (6 s) sits before the third line (9 s)
+        let r: Value = serde_json::from_str(&run_search(&p, "budget", "classic", 10, None, none()).await.unwrap()).unwrap();
+        assert_eq!(r["results"][0]["transcript_offset"], 2);
+        let r: Value = serde_json::from_str(&run_search(&p, "lento", "classic", 10, None, none()).await.unwrap()).unwrap();
+        let at = r["results"][0]["transcript_offset"].as_u64().unwrap();
+        let m = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": at})).await);
+        assert!(m["transcript"].as_array().unwrap().iter().any(|l| l["text"] == "Il sistema è lento"));
         // hybrid degrades to classic with a warning; smart refuses
         let r: Value = serde_json::from_str(&run_search(&p, "sistema", "hybrid", 10, None, none()).await.unwrap()).unwrap();
         assert_eq!(r["results"].as_array().unwrap().len(), 1);
