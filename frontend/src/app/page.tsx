@@ -215,9 +215,7 @@ export default function Home() {
                   onRecordingStart={handleRecordingStart}
                   onTranscriptReceived={() => { }} // Not actually used by RecordingControls
                   onStopInitiated={() => setIsStopping(true)}
-                  onTranscriptionError={(message) => {
-                    showModal('errorAlert', message);
-                  }}
+                  onStopFailed={() => setIsStopping(false)}
                   isRecordingDisabled={isRecordingDisabled}
                   isParentProcessing={isProcessingStop}
                   selectedDevices={selectedDevices}

@@ -1,5 +1,7 @@
 "use client";
 
+import { toast } from 'sonner';
+import { t } from '@/i18n/meeting';
 import { useState, useEffect, useCallback, useRef, forwardRef, useImperativeHandle } from 'react';
 import dynamic from 'next/dynamic';
 import { Summary, SummaryDataResponse, SummaryFormat, BlockNoteBlock } from '@/types';
@@ -31,6 +33,7 @@ interface BlockNoteSummaryViewProps {
 
 export interface BlockNoteSummaryViewRef {
   saveSummary: () => Promise<void>;
+  discard: () => void;
   getMarkdown: () => Promise<string>;
   isDirty: boolean;
 }
@@ -165,9 +168,20 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
     }
   }, [onSave, isDirty, currentBlocks, editor]);
 
+  // Cambiando riunione o pagina le modifiche non salvate si salvano da sole.
+  // Non quando la vista si chiude per rigenerare: lì il genitore chiama discard().
+  const saveOnLeave = useRef(handleSave);
+  saveOnLeave.current = handleSave;
+  const discarded = useRef(false);
+  useEffect(() => () => {
+    if (discarded.current) return;
+    saveOnLeave.current().catch((error) => toast.error(t('summaryNotSaved'), { description: String(error) }));
+  }, []);
+
   // Expose methods to parent via ref
   useImperativeHandle(ref, () => ({
     saveSummary: handleSave,
+    discard: () => { discarded.current = true; },
     getMarkdown: async () => {
       try {
         console.log('🔍 getMarkdown called, format:', format);

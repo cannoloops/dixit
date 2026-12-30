@@ -74,10 +74,7 @@ export function BuiltInModelManager({
 
   // Listen for download progress events
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-
-    const setupListener = async () => {
-      unlisten = await listen('builtin-ai-download-progress', (event: any) => {
+    const pending = listen('builtin-ai-download-progress', (event: any) => {
         const { model, progress, downloaded_mb, total_mb, speed_mbps, status } = event.payload;
 
         // Update percentage progress
@@ -185,15 +182,10 @@ export function BuiltInModelManager({
           // Don't show error toast here - DownloadProgressToast already handles it
           // Don't call fetchModels() - it would overwrite error status with not_downloaded
         }
-      });
-    };
-
-    setupListener();
+    });
 
     return () => {
-      if (unlisten) {
-        unlisten();
-      }
+      pending.then((stop) => stop(), () => {});
     };
   }, []);
 

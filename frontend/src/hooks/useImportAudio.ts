@@ -54,7 +54,7 @@ export interface UseImportAudioReturn {
     model?: string | null,
     provider?: string | null
   ) => Promise<void>;
-  cancelImport: () => Promise<void>;
+  cancelImport: () => Promise<boolean>;
   reset: () => void;
 }
 
@@ -254,8 +254,11 @@ export function useImportAudio({
       await invoke('cancel_import_command');
       setStatus('idle');
       setProgress(null);
+      return true;
     } catch (err: any) {
       console.error('Failed to cancel import:', err);
+      isCancelledRef.current = false; // l'import continua: i suoi eventi tornano a contare
+      return false;
     }
   }, []);
 

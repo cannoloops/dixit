@@ -1,6 +1,8 @@
 'use client'
 
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
+import { t } from '@/i18n/shell';
 import { useUpdateCheck } from '@/hooks/useUpdateCheck';
 import { UpdateInfo } from '@/services/updateService';
 import { UpdateDialog } from './UpdateDialog';
@@ -9,7 +11,7 @@ import { setUpdateDialogCallback, showUpdateNotification } from './UpdateNotific
 interface UpdateCheckContextType {
   updateInfo: UpdateInfo | null;
   isChecking: boolean;
-  checkForUpdates: (force?: boolean) => Promise<void>;
+  checkForUpdates: (force?: boolean) => Promise<UpdateInfo | null>;
   showUpdateDialog: () => void;
 }
 
@@ -41,9 +43,15 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
 
   // Listen for tray menu events
   useEffect(() => {
-    const handleTrayCheck = () => {
-      checkForUpdates(true); // Force check from tray
-      setShowDialog(true);
+    const handleTrayCheck = async () => {
+      // Asked by hand: always answer, also when there is nothing new.
+      try {
+        const info = await checkForUpdates(true);
+        if (info?.available) setShowDialog(true);
+        else toast.success(t('upToDate'));
+      } catch (error) {
+        toast.error(t('updateCheckFailed', { error: error instanceof Error ? error.message : String(error) }));
+      }
     };
 
     window.addEventListener('check-updates-from-tray', handleTrayCheck);

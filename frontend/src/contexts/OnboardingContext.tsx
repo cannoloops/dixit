@@ -1,6 +1,8 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { toast } from 'sonner';
+import { t } from '@/i18n/onboarding';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { PermissionStatus, OnboardingPermissions } from '@/types/onboarding';
@@ -174,6 +176,10 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
     }
   };
 
+  // Starting empty without a word would look like the old meetings are gone.
+  const importFailed = (path: string, error: unknown) =>
+    toast.error(t('legacyImportFailed'), { description: `${path}: ${error}`, duration: Infinity });
+
   const performAutoDetection = async () => {
     // Check Homebrew (macOS only)
     if (typeof navigator !== 'undefined' && navigator.platform?.toLowerCase().includes('mac')) {
@@ -186,7 +192,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
         if (homebrewCheck?.exists) {
           console.log('[OnboardingContext] Found Homebrew database, importing');
-          await invoke('import_and_initialize_database', { legacyDbPath: homebrewDbPath });
+          try {
+            await invoke('import_and_initialize_database', { legacyDbPath: homebrewDbPath });
+          } catch (e) {
+            importFailed(homebrewDbPath, e);
+            throw e;
+          }
           setDatabaseExists(true);
           return;
         }
@@ -200,7 +211,12 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       const legacyPath = await invoke<string | null>('check_default_legacy_database');
       if (legacyPath) {
         console.log('[OnboardingContext] Found legacy database, importing');
-        await invoke('import_and_initialize_database', { legacyDbPath: legacyPath });
+        try {
+          await invoke('import_and_initialize_database', { legacyDbPath: legacyPath });
+        } catch (e) {
+          importFailed(legacyPath, e);
+          throw e;
+        }
         setDatabaseExists(true);
         return;
       }

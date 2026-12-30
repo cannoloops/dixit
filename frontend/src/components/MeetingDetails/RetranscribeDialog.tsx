@@ -240,6 +240,8 @@ export function RetranscribeDialog({
         toast.info(t('rtCancelled'));
       } catch (err) {
         console.error('Failed to cancel retranscription:', err);
+        toast.error(t('rtCancelFailed'));
+        return;
       }
     }
     onOpenChange(false);

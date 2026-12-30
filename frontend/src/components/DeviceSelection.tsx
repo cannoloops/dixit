@@ -129,11 +129,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
   // Set up audio level event listener
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-
-    const setupAudioLevelListener = async () => {
-      try {
-        unlisten = await listen<AudioLevelUpdate>('audio-levels', (event) => {
+    const pending = listen<AudioLevelUpdate>('audio-levels', (event) => {
           const levelUpdate = event.payload;
           const newLevels = new Map<string, AudioLevelData>();
 
@@ -143,18 +139,11 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
           setAudioLevels(newLevels);
         });
-      } catch (err) {
-        console.error('Failed to setup audio level listener:', err);
-      }
-    };
-
-    setupAudioLevelListener();
+    pending.catch((err) => console.error('Failed to setup audio level listener:', err));
 
     // Cleanup function
     return () => {
-      if (unlisten) {
-        unlisten();
-      }
+      pending.then((stop) => stop(), () => {});
       // Stop monitoring when component unmounts
       if (isMonitoring) {
         stopAudioLevelMonitoring();

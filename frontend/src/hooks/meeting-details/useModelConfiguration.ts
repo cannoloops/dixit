@@ -97,11 +97,10 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
       return unlisten;
     };
 
-    let cleanup: (() => void) | undefined;
-    setupListener().then(fn => cleanup = fn);
+    const pending = setupListener();
 
     return () => {
-      cleanup?.();
+      pending.then((stop) => stop(), () => {});
     };
   }, []);
 

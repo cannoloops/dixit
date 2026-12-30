@@ -3,7 +3,7 @@
 export type Lang = 'it' | 'en';
 
 export const lang: Lang =
-  typeof navigator === 'undefined' || navigator.language.toLowerCase().startsWith('it') ? 'it' : 'en';
+  typeof navigator === 'undefined' || !navigator.language || navigator.language.toLowerCase().startsWith('it') ? 'it' : 'en';
 
 type Vars = Record<string, string | number>;
 

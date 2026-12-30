@@ -73,6 +73,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
       meetingId: meeting.id,
       summary: formattedSummary,
     });
+    markSummaryEdited(meeting.id, true);
   }, [meeting.id, meetingTitle]);
 
   const saveAllChanges = useCallback(async () => {
@@ -86,7 +87,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
         await handleSaveSummary(aiSummary);
       }
 
-      markSummaryEdited(meeting.id, true);
       toast.success(t('changesSaved'));
     } catch (error) {
       console.error('Failed to save changes:', error);

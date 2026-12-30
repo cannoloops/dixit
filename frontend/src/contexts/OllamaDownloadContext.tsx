@@ -134,11 +134,12 @@ export function OllamaDownloadProvider({ children }: { children: React.ReactNode
       }
     };
 
-    setupListeners();
+    const pending = setupListeners();
 
     return () => {
       console.log('[OllamaDownloadContext] Cleaning up event listeners');
-      unsubscribers.forEach(unsub => unsub());
+      // Listeners still registering are removed as soon as they are in.
+      pending.then(() => unsubscribers.forEach(unsub => unsub()));
     };
   }, []);
 

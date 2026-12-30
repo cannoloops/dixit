@@ -9,6 +9,7 @@ import Analytics from "@/lib/analytics"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 import { SettingsSection, SettingRow } from "@/components/molecules/form-components/setting-row"
 import { t } from "@/i18n/settings"
+import { toast } from "sonner"
 
 export function PreferenceSettings() {
   const {
@@ -106,6 +107,8 @@ export function PreferenceSettings() {
         });
       } catch (error) {
         console.error('Failed to update notification settings:', error);
+        setNotificationsEnabled(previousNotificationsEnabled);
+        toast.error(t('prefNotSaved'), { description: String(error) });
       }
     };
 
@@ -132,6 +135,7 @@ export function PreferenceSettings() {
       });
     } catch (error) {
       console.error(`Failed to open ${folderType} folder:`, error);
+      toast.error(t('openFolderFailed'), { description: String(error) });
     }
   };
 
@@ -147,12 +151,18 @@ export function PreferenceSettings() {
 
   // Ensure we have a boolean value for the Switch component
   const notificationsEnabledValue = notificationsEnabled ?? false;
+  // Without the settings from the backend a toggle would save nothing.
+  const notificationsUnavailable = !notificationSettings && !isLoadingPreferences;
 
   return (
     <div className="space-y-8">
       <SettingsSection title={t('notificationsSection')}>
-        <SettingRow label={t('notificationsLabel')} description={t('notificationsDesc')} htmlFor="notifications-enabled">
-          <Switch id="notifications-enabled" checked={notificationsEnabledValue} onCheckedChange={setNotificationsEnabled} />
+        <SettingRow
+          label={t('notificationsLabel')}
+          description={notificationsUnavailable ? <span role="alert" className="text-error">{t('loadFailed')}</span> : t('notificationsDesc')}
+          htmlFor="notifications-enabled"
+        >
+          <Switch id="notifications-enabled" checked={notificationsEnabledValue} disabled={notificationsUnavailable} onCheckedChange={setNotificationsEnabled} />
         </SettingRow>
       </SettingsSection>
 

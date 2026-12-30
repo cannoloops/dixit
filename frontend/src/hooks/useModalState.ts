@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
+import Analytics from '@/lib/analytics';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
@@ -102,41 +103,28 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
 
   // Set up chunk drop warning listener
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
-
-    const setupChunkDropListener = async () => {
-      try {
+    const pending = (async () => {
         console.log('Setting up chunk-drop-warning listener...');
-        unlistenFn = await listen<string>('chunk-drop-warning', (event) => {
+        return await listen<string>('chunk-drop-warning', (event) => {
           console.log('Chunk drop warning received:', event.payload);
           showModal('chunkDropWarning', event.payload);
         });
-        console.log('Chunk drop warning listener setup complete');
-      } catch (error) {
-        console.error('Failed to setup chunk drop warning listener:', error);
-      }
-    };
-
-    setupChunkDropListener();
+    })();
+    pending.catch((error) => console.error('Failed to setup chunk drop warning listener:', error));
 
     return () => {
-      console.log('Cleaning up chunk drop warning listener...');
-      if (unlistenFn) {
-        unlistenFn();
-      }
+      pending.then((stop) => stop(), () => {});
     };
   }, [showModal]);
 
   // Set up transcription error listener for model loading failures
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
-
-    const setupTranscriptionErrorListener = async () => {
-      try {
+    const pending = (async () => {
         console.log('Setting up transcription-error listener...');
-        unlistenFn = await listen<TranscriptionErrorPayload>('transcription-error', (event) => {
+        return await listen<TranscriptionErrorPayload>('transcription-error', (event) => {
           console.log('Transcription error received:', event.payload);
           const { userMessage, actionable } = event.payload;
+          Analytics.trackTranscriptionError(userMessage || event.payload.error);
 
           if (actionable) {
             // This is a model-related error that requires user action
@@ -144,51 +132,34 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
           } else {
             // Show toast instead of modal for non-actionable errors (consistent with sidebar)
             toast.error('', {
+              id: 'transcription-error',
               description: userMessage,
               duration: 5000,
             });
           }
         });
-        console.log('Transcription error listener setup complete');
-      } catch (error) {
-        console.error('Failed to setup transcription error listener:', error);
-      }
-    };
-
-    setupTranscriptionErrorListener();
+    })();
+    pending.catch((error) => console.error('Failed to setup transcription error listener:', error));
 
     return () => {
-      console.log('Cleaning up transcription error listener...');
-      if (unlistenFn) {
-        unlistenFn();
-      }
+      pending.then((stop) => stop(), () => {});
     };
   }, [showModal]);
 
   // Listen for model download completion to auto-close modal
   useEffect(() => {
-    const setupDownloadListeners = async () => {
-      const unlisteners: (() => void)[] = [];
+    const pending = listen<{ modelName: string }>('model-download-complete', (event) => {
+      const { modelName } = event.payload;
+      // Auto-close modal if the downloaded model matches the selected one
+      if (transcriptModelConfig?.provider === 'localWhisper' && transcriptModelConfig?.model === modelName) {
+        toast.success(t('modelReadyClosing'), { duration: 1500 });
+        setTimeout(() => hideModal('modelSelector'), 1500);
+      }
+    });
 
-      // Listen for Whisper model download complete
-      const unlistenWhisper = await listen<{ modelName: string }>('model-download-complete', (event) => {
-        const { modelName } = event.payload;
-        console.log('[useModalState] Whisper model download complete:', modelName);
-
-        // Auto-close modal if the downloaded model matches the selected one
-        if (transcriptModelConfig?.provider === 'localWhisper' && transcriptModelConfig?.model === modelName) {
-          toast.success(t('modelReadyClosing'), { duration: 1500 });
-          setTimeout(() => hideModal('modelSelector'), 1500);
-        }
-      });
-      unlisteners.push(unlistenWhisper);
-
-      return () => {
-        unlisteners.forEach(unsub => unsub());
-      };
+    return () => {
+      pending.then((stop) => stop(), () => {});
     };
-
-    setupDownloadListeners();
   }, [transcriptModelConfig, hideModal]);
 
   return {

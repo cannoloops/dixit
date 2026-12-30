@@ -31,6 +31,8 @@ function MeetingDetailsContent() {
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [summaryFailed, setSummaryFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   // Use pagination hook for efficient transcript loading
   const {
@@ -117,6 +119,7 @@ function MeetingDetailsContent() {
     setMeetingSummary(null);
     setSummaryResponse(null);
     setError(null);
+    setSummaryFailed(false);
     setIsLoading(true);
 
     let cancelled = false;
@@ -133,6 +136,8 @@ function MeetingDetailsContent() {
         if (cancelled) return;
         console.error('FETCH SUMMARY: Error fetching meeting summary:', error);
         setMeetingSummary(null);
+        // Senza il riassunto non si mostra la riunione: «Genera» sovrascriverebbe quello salvato.
+        setSummaryFailed(true);
       }
     };
 
@@ -146,7 +151,21 @@ function MeetingDetailsContent() {
 
     loadData();
     return () => { cancelled = true; };
-  }, [meetingId]);
+  }, [meetingId, attempt]);
+
+  if (summaryFailed) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background p-8">
+        <div className="max-w-sm space-y-3 text-center">
+          <p role="alert" className="text-sm font-semibold text-error">{t('summaryLoadFailed')}</p>
+          <div className="flex justify-center gap-2">
+            <Button variant="outline" onClick={() => router.push('/')}>{t('goBack')}</Button>
+            <Button onClick={() => setAttempt((n) => n + 1)}>{t('tryAgain')}</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (error) {
     const noMeeting = !meetingId || meetingId === 'intro-call';

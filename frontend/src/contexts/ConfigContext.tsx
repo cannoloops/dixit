@@ -347,11 +347,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       return unlisten;
     };
 
-    let cleanup: (() => void) | undefined;
-    setupListener().then(fn => cleanup = fn);
+    const pending = setupListener();
 
     return () => {
-      cleanup?.();
+      pending.then((stop) => stop(), () => {});
     };
   }, []);
 
