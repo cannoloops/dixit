@@ -71,6 +71,15 @@ fn is_busy(folder: &Path) -> bool {
 /// more on release, so a rename or a note that arrived during its own attribution is not lost.
 static RERUN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// True when `folder` is busy: the attribution asked now is left to whoever holds it.
+fn defer_if_busy(folder: &Path) -> bool {
+    let busy = is_busy(folder);
+    if busy {
+        RERUN.lock().unwrap_or_else(|e| e.into_inner()).push(folder.to_path_buf());
+    }
+    busy
+}
+
 pub(crate) fn take_rerun(folder: &Path) -> bool {
     let mut rerun = RERUN.lock().unwrap_or_else(|e| e.into_inner());
     let asked = rerun.iter().any(|f| f == folder);
@@ -99,9 +108,8 @@ async fn attribute_and_release<R: Runtime>(app: &AppHandle<R>, folder: &Path, bu
 /// speaker tracks. The chain ends with its own attribution, which picks up notes, renames and
 /// linked transcripts from the folder.
 pub async fn process_meeting_when_idle<R: Runtime>(app: AppHandle<R>, folder: PathBuf, notify: bool) -> anyhow::Result<()> {
-    if is_busy(&folder) {
+    if defer_if_busy(&folder) {
         log::info!("Attribution of {} left to the work in progress on it", folder.display());
-        RERUN.lock().unwrap_or_else(|e| e.into_inner()).push(folder);
         return Ok(());
     }
     process_meeting(app, folder, notify).await
@@ -462,10 +470,13 @@ mod tests {
     #[test]
     fn attribution_asked_on_a_busy_meeting_is_remembered_once() {
         let folder = Path::new("/rec/2026-12-30 11.00 Rerun test");
+        assert!(!defer_if_busy(folder), "a free meeting is attributed right away");
         assert!(!take_rerun(folder));
-        RERUN.lock().unwrap().push(folder.to_path_buf());
-        RERUN.lock().unwrap().push(folder.to_path_buf()); // two renames in a row
-        assert!(take_rerun(folder));
+        let busy = Busy::start(folder);
+        assert!(defer_if_busy(folder));
+        assert!(defer_if_busy(folder)); // two renames in a row
+        drop(busy);
+        assert!(take_rerun(folder), "whoever held the meeting runs it once");
         assert!(!take_rerun(folder));
     }
 
