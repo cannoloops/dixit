@@ -212,7 +212,8 @@ fn translation_system_prompt(target_language: &str) -> String {
 3. Do NOT translate: proper nouns (names of people, products, companies), code identifiers, file paths, URLs, numeric values, or text inside backticks.
 4. Do not add commentary or explanation. Output ONLY the translated Markdown.
 5. If a technical term has no standard translation, keep the original English word.
-6. Translate the placeholders "Not discussed." and "Not stated" naturally (in Italian: "Non emerso." and "Non indicato")."#
+6. Translate the placeholders "Not discussed." and "Not stated" naturally (in Italian: "Non emerso." and "Non indicato").
+7. Follow the capitalization of {target_language}, not English Title Case: in the title, headings, bold labels and table cells only the first word and proper nouns take a capital ("Revisione tecnica dei piani di rilascio", not "Revisione Tecnica dei Piani di Rilascio")."#
     )
 }
 
