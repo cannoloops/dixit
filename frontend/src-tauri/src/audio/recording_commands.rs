@@ -236,6 +236,17 @@ fn map_recording_start_error<R: Runtime>(
 
 const START_FAILED: &str = "Failed to start recording";
 
+/// The microphone check failed. With the permission granted (macOS says so) it is the device
+/// that is not ready (Bluetooth headphones still connecting, no audio within 5 s): worth another
+/// attempt. Otherwise it is the permission, and a retry changes nothing.
+fn microphone_error(permission_granted: bool, error: &str) -> String {
+    if permission_granted {
+        format!("{START_FAILED}: microphone not ready: {error}")
+    } else {
+        format!("Microphone access required: {error}")
+    }
+}
+
 /// The start failed on the audio devices (one still connecting, a stream that did not open): a
 /// later attempt can work. A missing model or a refused permission fail the same way every time.
 pub(crate) fn start_may_work_later(error: &str) -> bool {
@@ -430,7 +441,7 @@ async fn prepare_audio_for_recording(
 
     if let Err(e) = super::devices::verify_microphone_access().await {
         error!("Microphone access verification failed: {}", e);
-        return Err(format!("Microphone access required: {}", e));
+        return Err(microphone_error(super::permissions::microphone_status() == "authorized", &e.to_string()));
     }
     Ok(())
 }
@@ -1999,6 +2010,9 @@ pub(crate) mod tests {
         let device = format!("{START_FAILED}: no input device");
         assert!(start_may_work_later(&device));
         assert!(!start_may_work_later("Microphone access required: denied"));
+        // Headphones still connecting: the same check fails, with the permission granted.
+        assert!(start_may_work_later(&microphone_error(true, "Cannot start microphone: device busy")));
+        assert!(!start_may_work_later(&microphone_error(false, "Microphone permission not granted.")));
         assert!(!start_may_work_later(TRANSCRIPTION_RUNTIME_START_ERROR_CODE));
         assert!(!start_may_work_later("Recording already in progress"));
     }
