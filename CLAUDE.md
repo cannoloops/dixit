@@ -50,6 +50,7 @@ La configurazione di default è quella di Vito e non va cambiata senza motivo. I
 3. Il tipo sceglie il template in `frontend/src-tauri/templates/`: `sal.json`, `analisi.json`, `sal_analisi.json` (mix), `standard_meeting.json` (altro), più `daily_standup`, `project_sync`, `retrospective`, `sales_marketing_client_call`.
 4. Il tipo si salva in `meetings.meeting_type` e `meeting_type_reason`; nella vista riunione si cambia a mano e il riassunto si rigenera.
 5. Le note dell'utente entrano nel prompt come `<user_notes>` (`[mm:ss] testo`) e pesano come segnale forte.
+6. Il titolo del riassunto si accoda al nome automatico della riunione («Teams – Revisione SAL»). Un titolo scelto dall'utente (rinomina a mano, titolo scritto per un import o per `transcribe_file`) resta com'è: `meetings.title_by_user`.
 
 Regole dei template: nomi, date e cifre non presenti nella trascrizione diventano «Non indicato», le sezioni vuote «Non emerso». I titoli delle sezioni in italiano sono fissi nel template (`title_it`): l'LLM li traduce solo per le altre lingue. Le etichette generiche di diarizzazione («Parlante A», «Altri») non arrivano all'LLM.
 
