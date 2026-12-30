@@ -274,10 +274,18 @@ impl RecordingState {
     /// A working stream is back (microphone swapped): old errors no longer count towards the limit.
     pub fn reset_recoverable_errors(&self) {
         self.recoverable_error_count.store(0, Ordering::SeqCst);
+        self.error_count.store(0, Ordering::SeqCst);
+    }
+
+    /// The errors end the capture (not a stop asked by the user or the autopilot).
+    fn end_capture(&self) {
+        if self.is_recording() {
+            self.capture_lost.store(true, Ordering::SeqCst);
+        }
+        self.stop_recording();
     }
 
     pub fn report_error(&self, error: AudioError) {
-        let was_recording = self.is_recording();
         let count = self.error_count.fetch_add(1, Ordering::SeqCst) + 1;
 
         // Track recoverable vs non-recoverable errors separately
@@ -288,21 +296,18 @@ impl RecordingState {
             // Allow more recoverable errors before stopping
             if recoverable_count >= 10 {
                 log::error!("Too many recoverable errors ({}), stopping recording", recoverable_count);
-                self.stop_recording();
+                self.end_capture();
             }
         } else {
             log::error!("Non-recoverable audio error: {:?}", error);
             // Stop immediately for non-recoverable errors
-            self.stop_recording();
+            self.end_capture();
         }
 
         // Fallback: stop recording after too many total errors
         if count >= 15 {
             log::error!("Too many total audio errors ({}), stopping recording", count);
-            self.stop_recording();
-        }
-        if was_recording && !self.is_recording() {
-            self.capture_lost.store(true, Ordering::SeqCst);
+            self.end_capture();
         }
 
         *self.last_error.lock().unwrap() = Some(error.clone());
@@ -462,14 +467,14 @@ mod tests {
     #[test]
     fn a_swapped_microphone_starts_a_fresh_error_budget() {
         let state = recording_state();
-        for _ in 0..7 {
+        for _ in 0..9 {
             state.report_error(AudioError::DeviceDisconnected);
         }
         state.reset_recoverable_errors();
-        for _ in 0..7 {
+        for _ in 0..9 {
             state.report_error(AudioError::DeviceDisconnected);
         }
-        assert!(state.is_recording(), "14 errors across a successful swap do not end the capture");
+        assert!(state.is_recording(), "18 errors across a successful swap do not end the capture");
     }
 
     #[test]
