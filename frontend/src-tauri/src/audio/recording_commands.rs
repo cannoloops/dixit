@@ -270,6 +270,32 @@ fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &
     let _ = app.emit("recording-error", format!("{title}. {body}"));
 }
 
+/// The others in the call are not being recorded: the system audio was asked for and its stream
+/// did not start, or macOS denies it (the tap then opens and delivers silence).
+fn only_the_microphone(system_wanted: bool, system_stream: bool, system_permission: &str) -> bool {
+    system_permission == "denied" || (system_wanted && !system_stream)
+}
+
+/// Said once per recording, at its start, and the recording goes on: the window is usually
+/// hidden, and the call ended with a transcript of one voice only.
+fn warn_if_only_the_microphone<R: Runtime>(app: &AppHandle<R>, system_wanted: bool, system_stream: bool) {
+    #[cfg(target_os = "macos")]
+    let permission = super::permissions::system_audio_status();
+    #[cfg(not(target_os = "macos"))]
+    let permission = "authorized";
+    if only_the_microphone(system_wanted, system_stream, permission) {
+        warn!("Recording the microphone only (system audio: wanted {system_wanted}, stream {system_stream}, permission {permission})");
+        report_recording_problem(
+            app,
+            crate::i18n::tr("Dixit sta registrando solo il tuo microfono", "Dixit is recording your microphone only"),
+            crate::i18n::tr(
+                "L'audio degli altri non arriva: controlla «Registrazione schermo e audio di sistema» in Impostazioni di Sistema › Privacy e sicurezza.",
+                "The others' audio is not coming in: check \"Screen & System Audio Recording\" in System Settings › Privacy & Security.",
+            ),
+        );
+    }
+}
+
 /// Both start paths install the same callbacks on a new manager.
 fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
     // The errors themselves can end the capture (too many, or one that cannot be recovered):
@@ -543,11 +569,13 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
+    let system_wanted = system_device.is_some();
     let started = manager.start_recording(microphone_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
     }
     let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
+    warn_if_only_the_microphone(&app, system_wanted, manager.has_system_stream());
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -691,11 +719,13 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Start recording with specified devices and auto_save setting
     AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
+    let system_wanted = system_device.is_some();
     let started = manager.start_recording(mic_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
     }
     let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
+    warn_if_only_the_microphone(&app, system_wanted, manager.has_system_stream());
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -2102,6 +2132,15 @@ pub(crate) mod tests {
         assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
         // A worker that finishes is simply awaited.
         assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
+    }
+
+    #[test]
+    fn a_recording_without_the_others_audio_is_said_so() {
+        assert!(only_the_microphone(true, true, "denied"), "the tap opens and delivers silence");
+        assert!(only_the_microphone(true, false, "authorized"), "the stream did not start");
+        assert!(!only_the_microphone(true, true, "authorized"));
+        assert!(!only_the_microphone(true, true, "not_determined"), "macOS asks by itself");
+        assert!(!only_the_microphone(false, false, "authorized"), "microphone only by choice");
     }
 
     #[test]

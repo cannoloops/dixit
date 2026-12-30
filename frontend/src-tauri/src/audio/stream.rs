@@ -480,6 +480,11 @@ impl AudioStreamManager {
         count
     }
 
+    /// The system audio (the other participants) is being captured.
+    pub fn has_system_stream(&self) -> bool {
+        self.system_stream.is_some()
+    }
+
     /// Check if any streams are active
     pub fn has_active_streams(&self) -> bool {
         self.microphone_stream.is_some() || self.system_stream.is_some()
