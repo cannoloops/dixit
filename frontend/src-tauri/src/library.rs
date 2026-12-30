@@ -84,7 +84,7 @@ const BRIEFS_SQL: &str = "SELECT m.id, m.title, CAST(m.created_at AS TEXT) AS cr
                 (SELECT COUNT(*) FROM summary_processes s WHERE s.meeting_id = m.id AND s.status = 'completed' AND s.result IS NOT NULL) AS has_summary,
                 (SELECT MAX(t.audio_end_time) FROM transcripts t WHERE t.meeting_id = m.id) AS duration,
                 (SELECT COUNT(*) FROM transcripts t WHERE t.meeting_id = m.id) AS line_count,
-                (SELECT group_concat(DISTINCT t.speaker) FROM transcripts t WHERE t.meeting_id = m.id AND t.speaker <> '') AS speakers,
+                (SELECT json_group_array(DISTINCT t.speaker) FROM transcripts t WHERE t.meeting_id = m.id AND t.speaker <> '') AS speakers,
                 m.meeting_type, m.folder_path
          FROM meetings m WHERE ?1 IS NULL OR m.id = ?1";
 
@@ -105,8 +105,9 @@ async fn briefs_of(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<Brief>, sq
                 .flatten()
                 .max()
                 .unwrap_or(created_at);
-            let mut participants: Vec<String> =
-                r.speakers.unwrap_or_default().split(',').filter(|s| crate::summary::auto::is_named(s)).map(String::from).collect();
+            // A JSON array, not a comma-separated list: "Rossi, Mario" is one person.
+            let mut participants: Vec<String> = serde_json::from_str(r.speakers.as_deref().unwrap_or("[]")).unwrap_or_default();
+            participants.retain(|s| crate::summary::auto::is_named(s));
             participants.sort();
             Brief {
                 id: r.id,
@@ -246,6 +247,10 @@ mod tests {
         assert_eq!(all.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["m2", "m1"]); // newest first
         let m1 = &all[1];
         assert_eq!(m1.participants, ["Bianchi", "Rossi"]);
+        sqlx::query("UPDATE transcripts SET speaker = 'Rossi, Mario' WHERE speaker = 'Rossi'").execute(&p).await.unwrap();
+        assert_eq!(briefs(&p).await.unwrap()[1].participants, ["Bianchi", "Rossi, Mario"]);
+        sqlx::query("UPDATE transcripts SET speaker = 'Rossi' WHERE speaker = 'Rossi, Mario'").execute(&p).await.unwrap();
+        sqlx::query("UPDATE meetings SET updated_at = created_at").execute(&p).await.unwrap();
         assert_eq!((m1.line_count, m1.notes_count, m1.has_summary), (3, 1, true));
         assert_eq!(m1.duration_secs, 12.0);
         // The summary and the note are later than the meeting row: the latest wins.
