@@ -1347,7 +1347,7 @@ pub fn is_recording_now() -> bool {
 /// frontend told to save the meeting) and waits, within limits, for the meeting's row. The
 /// post-call work (final pass, speakers, summary) resumes at the next launch.
 pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
-    use tokio::time::{sleep, timeout, Duration};
+    use tokio::time::{sleep, Duration};
     EXITING.store(true, Ordering::SeqCst);
     // Stopped a moment ago and already saved as a meeting: nothing to wait for, quit in silence.
     if !is_recording_now() {
@@ -1395,15 +1395,20 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
         return;
     }
-    let (Some(folder), Some(state)) = (folder_after_stop(folder), app.try_state::<crate::state::AppState>()) else { return };
-    let pool = state.db_manager.pool().clone();
-    if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
-        .await
-        .is_err()
-    {
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+    wait_for_row(state.db_manager.pool(), folder, Duration::from_secs(45)).await;
+}
+
+/// After the stop: waits, at most `limit`, for the frontend to save the meeting of the folder
+/// that stop ended with. True: the meeting is in the database (or there was none to wait for).
+async fn wait_for_row(pool: &sqlx::SqlitePool, read_before: Option<String>, limit: std::time::Duration) -> bool {
+    let Some(folder) = folder_after_stop(read_before) else { return true };
+    let saved = tokio::time::timeout(limit, crate::speakers::wait_for_meeting(pool, std::path::Path::new(&folder))).await.is_ok();
+    if !saved {
         warn!("Quitting before the meeting of {folder} was saved to the database");
     }
     *ROW_EXPECTED.lock().unwrap() = None;
+    saved
 }
 
 /// Check if recording is active
@@ -2199,6 +2204,32 @@ pub(crate) mod tests {
         assert!(!only_the_microphone(true, true, "authorized"));
         assert!(!only_the_microphone(true, true, "not_determined"), "macOS asks by itself");
         assert!(!only_the_microphone(false, false, "authorized"), "microphone only by choice");
+    }
+
+    #[tokio::test]
+    async fn quitting_waits_until_the_meeting_of_this_stop_is_in_the_database() {
+        use std::time::{Duration, Instant};
+        let _flags = FLAGS.lock().await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE meetings (id TEXT PRIMARY KEY, folder_path TEXT)").execute(&pool).await.unwrap();
+        // The meeting before is already saved; the stop just ended names Call 2.
+        sqlx::query("INSERT INTO meetings VALUES ('m1', '/rec/Call 1')").execute(&pool).await.unwrap();
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 2".to_string(), Instant::now()));
+        let frontend = pool.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sqlx::query("INSERT INTO meetings VALUES ('m2', '/rec/Call 2')").execute(&frontend).await.unwrap();
+        });
+        let started = Instant::now();
+        assert!(wait_for_row(&pool, Some("/rec/Call 1".to_string()), Duration::from_secs(10)).await);
+        assert!(started.elapsed() >= Duration::from_millis(300), "not satisfied by the meeting before");
+        assert!(ROW_EXPECTED.lock().unwrap().is_none());
+
+        // A row that never comes: the quit goes on at the limit, and says it did not see it.
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 3".to_string(), Instant::now()));
+        assert!(!wait_for_row(&pool, None, Duration::from_millis(200)).await);
+        // Nothing stopped: nothing to wait for.
+        assert!(wait_for_row(&pool, None, Duration::from_secs(10)).await);
     }
 
     #[test]
