@@ -57,17 +57,11 @@
       "format": "list"
     },
     {
-      "title": "Action Items",
-      "title_it": "Azioni",
-      "instruction": "Every task someone took on. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
-      "format": "list",
-      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
-    },
-    {
       "title": "Next Steps",
       "title_it": "Prossimi passi",
-      "instruction": "What happens after this call, including follow-up meetings or deadlines with their date only if stated",
-      "format": "list"
+      "instruction": "Every task someone took on and every agreed follow-up (meetings, deadlines), one row each. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
+      "format": "list",
+      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
     }
   ]
 }
