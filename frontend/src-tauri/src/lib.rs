@@ -829,10 +829,6 @@ pub fn run() {
             audio::recording_preferences::get_default_recordings_folder_path,
             audio::recording_preferences::open_recordings_folder,
             audio::recording_preferences::select_recording_folder,
-            audio::recording_preferences::get_available_audio_backends,
-            audio::recording_preferences::get_current_audio_backend,
-            audio::recording_preferences::set_audio_backend,
-            audio::recording_preferences::get_audio_backend_info,
             // Language preference commands
             set_language_preference,
             // Notification system commands
@@ -925,7 +921,7 @@ pub fn run() {
                     static SAVE_ATTEMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                     static SAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
                     use audio::recording_commands as rc;
-                    if rc::should_hold_exit(code, rc::is_recording_now(), SAVE_ATTEMPTED.load(Ordering::SeqCst)) {
+                    if rc::should_hold_exit(code, rc::exit_would_lose_a_recording(), SAVE_ATTEMPTED.load(Ordering::SeqCst)) {
                         api.prevent_exit();
                         if !SAVING.swap(true, Ordering::SeqCst) {
                             let app = _app_handle.clone();

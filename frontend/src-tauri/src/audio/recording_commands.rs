@@ -45,6 +45,11 @@ static IS_RECORDING: AtomicBool = AtomicBool::new(false);
 /// and surfaces a spurious "Microphone fallback failed" toast.
 static IS_RECORDING_STOPPING: AtomicBool = AtomicBool::new(false);
 
+/// A stop is saving the recording right now.
+pub(crate) fn is_stopping() -> bool {
+    IS_RECORDING_STOPPING.load(Ordering::SeqCst)
+}
+
 /// Recording is live and not being torn down — the only state in which the
 /// mic-disconnect fallback should run or report.
 fn recording_live() -> bool {
@@ -99,7 +104,7 @@ impl Drop for StoppingGuard {
 
 /// What a second, concurrent stop gets back. The frontend already ignores this text, and the
 /// tray and the autopilot emit `recording-stop-complete` only after an `Ok`.
-const STOP_ALREADY_RUNNING: &str = "No recording in progress";
+pub(crate) const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 
 /// Backstop for the whole stop tail. Its own steps add up to about 17 minutes (10 for the live
 /// transcription queue, 5 for the audio merge, the rest for capture and models): past this the
@@ -163,6 +168,11 @@ fn listen_for_transcripts<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Title of a recording started without one. No date: the folder name already opens with it.
+fn default_meeting_title() -> String {
+    crate::i18n::tr("Riunione", "Meeting").to_string()
+}
+
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
 /// the mic-recovery budget already exhausted).
@@ -220,7 +230,25 @@ fn map_recording_start_error<R: Runtime>(
             }
             TRANSCRIPTION_RUNTIME_START_ERROR_CODE.to_string()
         }
-        RecordingStartError::Other(error) => format!("Failed to start recording: {error}"),
+        RecordingStartError::Other(error) => format!("{START_FAILED}: {error}"),
+    }
+}
+
+const START_FAILED: &str = "Failed to start recording";
+
+/// The start failed on the audio devices (one still connecting, a stream that did not open): a
+/// later attempt can work. A missing model or a refused permission fail the same way every time.
+pub(crate) fn start_may_work_later(error: &str) -> bool {
+    error.starts_with(START_FAILED)
+}
+
+/// The folder a start made before failing: nothing was recorded in it. Folder names are unique
+/// (`create_unique_dir`), so it is never the folder of an earlier meeting.
+fn discard_failed_start(folder: Option<std::path::PathBuf>) {
+    if let Some(folder) = folder {
+        if let Err(e) = std::fs::remove_dir_all(&folder) {
+            warn!("Folder of the failed start {} not removed: {e}", folder.display());
+        }
     }
 }
 
@@ -497,23 +525,17 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     let mut manager = RecordingManager::new();
 
     // Always ensure a meeting name is set so incremental saver initializes
-    let effective_meeting_name = meeting_name.clone().unwrap_or_else(|| {
-        // Example: Meeting 2025-10-03_08-25-23
-        let now = chrono::Local::now();
-        format!(
-            "Meeting {}",
-            now.format("%Y-%m-%d_%H-%M-%S")
-        )
-    });
+    let effective_meeting_name = meeting_name.clone().unwrap_or_else(default_meeting_title);
     manager.set_meeting_name(Some(effective_meeting_name));
 
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
-    let transcription_receiver = manager
-        .start_recording(microphone_device, system_device, auto_save)
-        .await
-        .map_err(|error| map_recording_start_error(&app, error))?;
+    let started = manager.start_recording(microphone_device, system_device, auto_save).await;
+    if started.is_err() {
+        discard_failed_start(manager.get_meeting_folder());
+    }
+    let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -650,22 +672,17 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     };
 
     // Always ensure a meeting name is set so incremental saver initializes
-    let effective_meeting_name = meeting_name.clone().unwrap_or_else(|| {
-        let now = chrono::Local::now();
-        format!(
-            "Meeting {}",
-            now.format("%Y-%m-%d_%H-%M-%S")
-        )
-    });
+    let effective_meeting_name = meeting_name.clone().unwrap_or_else(default_meeting_title);
     manager.set_meeting_name(Some(effective_meeting_name));
 
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
-    let transcription_receiver = manager
-        .start_recording(mic_device, system_device, auto_save)
-        .await
-        .map_err(|error| map_recording_start_error(&app, error))?;
+    let started = manager.start_recording(mic_device, system_device, auto_save).await;
+    if started.is_err() {
+        discard_failed_start(manager.get_meeting_folder());
+    }
+    let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -830,21 +847,19 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
             }
         });
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
-            task_handle
-        ).await {
-            Ok(Ok(())) => {
+        // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
+        // merged and the meeting saved before the exit gives up, and the final pass rewrites
+        // the text from the audio at the next start anyway.
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst))).await {
+            Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
-            Ok(Err(e)) => {
+            Some(Err(e)) => {
                 warn!("⚠️ Transcription task completed with error: {:?}", e);
                 // Continue anyway - the worker may have processed most chunks
             }
-            Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
+            None => {
+                warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on");
             }
         }
 
@@ -1154,6 +1169,11 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         }),
     );
 
+    // The frontend saves the meeting's row a few seconds after this event: quitting waits for it.
+    if let Some(folder) = meeting_folder.as_ref().filter(|f| !crate::autopilot::is_cancelled(f)) {
+        *ROW_EXPECTED.lock().unwrap() = Some((folder.to_string_lossy().to_string(), std::time::Instant::now()));
+    }
+
     // Emit final stop event with folder_path and meeting_name for frontend to save
     app.emit(
         "recording-stopped",
@@ -1184,8 +1204,57 @@ pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool
 /// meeting folder's `.checkpoints`.
 const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
+/// Dixit is quitting: the stop tail keeps its waits short enough to fit in `EXIT_STOP_LIMIT`.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+fn live_queue_limit(exiting: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(if exiting { 60 } else { 600 })
+}
+
+/// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
+/// every half second (a quit can arrive while a long wait is running). `None`: time is up and
+/// the worker is stopped, so it cannot emit into the next recording.
+async fn wait_for_live_queue<T>(
+    mut worker: tokio::task::JoinHandle<T>,
+    limit: impl Fn() -> std::time::Duration,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    let started = std::time::Instant::now();
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(500), &mut worker).await {
+            Ok(done) => return Some(done),
+            Err(_) if started.elapsed() >= limit() => {
+                worker.abort();
+                return None;
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 async fn finished_within<F: std::future::Future<Output = ()>>(limit: std::time::Duration, work: F) -> bool {
     tokio::time::timeout(limit, work).await.is_ok()
+}
+
+/// Folder of the recording just stopped and when: its row in the database is written by the
+/// frontend some seconds later (it waits for the last segments first).
+static ROW_EXPECTED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+/// Past this the frontend is not going to save it (nothing was transcribed, the page was closed).
+const ROW_EXPECTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The meeting stopped moments ago whose row may not be in the database yet.
+fn row_expected(now: std::time::Instant) -> Option<String> {
+    ROW_EXPECTED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(_, stopped)| now.saturating_duration_since(*stopped) < ROW_EXPECTED_FOR)
+        .map(|(folder, _)| folder.clone())
+}
+
+/// Quitting now would lose something: a recording in progress, or one just stopped and not yet
+/// saved as a meeting.
+pub fn exit_would_lose_a_recording() -> bool {
+    is_recording_now() || row_expected(std::time::Instant::now()).is_some()
 }
 
 pub fn is_recording_now() -> bool {
@@ -1197,16 +1266,38 @@ pub fn is_recording_now() -> bool {
 /// post-call work (final pass, speakers, summary) resumes at the next launch.
 pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     use tokio::time::{sleep, timeout, Duration};
+    EXITING.store(true, Ordering::SeqCst);
+    // Stopped a moment ago and already saved as a meeting: nothing to wait for, quit in silence.
+    if !is_recording_now() {
+        let saved = match (row_expected(std::time::Instant::now()), app.try_state::<crate::state::AppState>()) {
+            (Some(folder), Some(state)) => {
+                crate::database::repositories::transcript::TranscriptsRepository::meeting_for_folder(state.db_manager.pool(), &folder)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some()
+            }
+            _ => false,
+        };
+        if saved {
+            *ROW_EXPECTED.lock().unwrap() = None;
+            return;
+        }
+    }
     crate::autopilot::notify(
         app,
         crate::i18n::tr("Dixit salva la registrazione", "Dixit is saving the recording"),
         crate::i18n::tr("Poi si chiude da solo.", "It will quit on its own right after."),
     );
-    let folder = get_meeting_folder_path().await.ok().flatten();
+    let folder = get_meeting_folder_path().await.ok().flatten().or_else(|| row_expected(std::time::Instant::now()));
     // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
     // during a call): bring it forward, as the tray's Stop does.
     crate::tray::focus_main_window(app);
     let stop = async {
+        // Already stopped, only its row is awaited: a second stop would restart the frontend's save.
+        if !is_recording_now() {
+            return;
+        }
         match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
             Ok(()) => {
                 let _ = app.emit("recording-stop-complete", true);
@@ -1230,6 +1321,7 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     {
         warn!("Quitting before the meeting of {folder} was saved to the database");
     }
+    *ROW_EXPECTED.lock().unwrap() = None;
 }
 
 /// Check if recording is active
@@ -1352,6 +1444,37 @@ pub async fn get_recording_state() -> serde_json::Value {
             "current_pause_duration": null
         })
     }
+}
+
+/// Seconds of pause so far in the current recording, the one in progress included. Remembered
+/// through the stop tail, when the manager has already left the global.
+fn paused_secs() -> f64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    match RECORDING_MANAGER.lock().unwrap().as_ref() {
+        Some(manager) => {
+            let paused = manager.get_total_pause_duration() + manager.get_current_pause_duration().unwrap_or(0.0);
+            LAST.store(paused.to_bits(), Ordering::SeqCst);
+            paused
+        }
+        None => f64::from_bits(LAST.load(Ordering::SeqCst)),
+    }
+}
+
+/// A wall-clock instant on the transcript's timeline. Audio and transcript skip the pauses (they
+/// count samples), so captions and notes must too, or after a pause they land that much later
+/// than the words they belong to.
+fn on_transcript_timeline(wall_secs: f64, paused_secs: f64) -> f64 {
+    (wall_secs - paused_secs).max(0.0)
+}
+
+/// The recording is paused right now (false once the stop has taken the manager).
+pub fn is_paused_now() -> bool {
+    RECORDING_MANAGER.lock().unwrap().as_ref().is_some_and(|m| m.is_paused())
+}
+
+/// Now, on the transcript's timeline, for a recording that started at `rec_start`.
+pub fn position_since(rec_start: std::time::Instant) -> f64 {
+    on_transcript_timeline(rec_start.elapsed().as_secs_f64(), paused_secs())
 }
 
 /// Get the meeting folder path for the current recording
@@ -1832,11 +1955,12 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// The tests below move the global recording flags.
-    static FLAGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// Held by every test, here and in other modules, that moves the global recording state
+    /// (`IS_RECORDING`, `ROW_EXPECTED`, the autopilot session): they run in parallel otherwise.
+    pub(crate) static FLAGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn exit_is_held_once_for_a_recording() {
@@ -1846,6 +1970,23 @@ mod tests {
         assert!(!should_hold_exit(Some(0), false, false), "nothing to save");
         assert!(!should_hold_exit(Some(0), true, true), "the save was tried: quit anyway");
         assert!(!should_hold_exit(Some(tauri::RESTART_EXIT_CODE), true, false), "restart cannot be held");
+    }
+
+    #[test]
+    fn a_start_that_fails_leaves_no_folder_and_only_device_errors_are_worth_a_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("2026-12-30 10.00 Riunione Teams");
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        std::fs::write(folder.join("mic16k.wav"), b"").unwrap();
+        discard_failed_start(Some(folder.clone()));
+        assert!(!folder.exists());
+        discard_failed_start(None);
+
+        let device = format!("{START_FAILED}: no input device");
+        assert!(start_may_work_later(&device));
+        assert!(!start_may_work_later("Microphone access required: denied"));
+        assert!(!start_may_work_later(TRANSCRIPTION_RUNTIME_START_ERROR_CODE));
+        assert!(!start_may_work_later("Recording already in progress"));
     }
 
     #[tokio::test]
@@ -1882,9 +2023,57 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quitting_does_not_wait_forever_for_the_stop() {
-        assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
-        assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
+    async fn quitting_cuts_short_the_wait_for_the_live_queue() {
+        use std::time::Duration;
+        assert!(live_queue_limit(true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
+        let ended = Arc::new(AtomicBool::new(false));
+        struct OnDrop(Arc<AtomicBool>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let guard = OnDrop(ended.clone());
+        let worker = tokio::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await
+        });
+        let exiting = Arc::new(AtomicBool::new(false));
+        let quit = exiting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            quit.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false) };
+        assert!(wait_for_live_queue(worker, limit).await.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
+        // A worker that finishes is simply awaited.
+        assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
+    }
+
+    #[test]
+    fn quitting_right_after_a_stop_still_waits_for_the_meeting_to_be_saved() {
+        let _flags = FLAGS.blocking_lock();
+        let stopped = std::time::Instant::now();
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/2026-12-30 10.00 Call".to_string(), stopped));
+        let after = |secs| stopped + std::time::Duration::from_secs(secs);
+        assert_eq!(row_expected(after(3)).as_deref(), Some("/rec/2026-12-30 10.00 Call"));
+        assert!(should_hold_exit(Some(0), row_expected(after(3)).is_some(), false));
+        assert_eq!(row_expected(after(61)), None, "the frontend is not going to save it any more");
+        *ROW_EXPECTED.lock().unwrap() = None;
+        assert_eq!(row_expected(after(3)), None);
+    }
+
+    #[test]
+    fn captions_and_notes_after_a_pause_stay_with_their_words() {
+        // 10 minutes of call, 4 of them paused: the transcript is at 6:00, not at 10:00.
+        assert_eq!(on_transcript_timeline(600.0, 240.0), 360.0);
+        assert_eq!(on_transcript_timeline(600.0, 0.0), 600.0);
+        assert_eq!(on_transcript_timeline(1.0, 1.5), 0.0);
     }
 
     #[test]
