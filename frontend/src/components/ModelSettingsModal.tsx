@@ -504,6 +504,11 @@ export function ModelSettingsModal({
     }
   };
 
+  // Also when the form opens with OpenRouter already configured, not only when it is picked.
+  useEffect(() => {
+    if (modelConfig.provider === 'openrouter') loadOpenRouterModels();
+  }, [modelConfig.provider]);
+
   const loadBuiltinAiModels = async () => {
     if (builtinAiModels.length > 0) return; // Already loaded
 
@@ -839,11 +844,6 @@ export function ModelSettingsModal({
                   model,
                 });
                 // API key is now synced automatically via useEffect watching providerApiKeys
-
-                // Load OpenRouter models only when OpenRouter is selected
-                if (provider === 'openrouter') {
-                  loadOpenRouterModels();
-                }
 
                 // Load Built-in AI models when selected
                 if (provider === 'builtin-ai') {
