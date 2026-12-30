@@ -34,6 +34,12 @@ impl DatabaseManager {
 
         sqlx::migrate!("./migrations").run(&pool).await?;
 
+        match crate::database::repositories::summary::SummaryProcessesRepository::close_interrupted(&pool).await {
+            Ok(0) => {}
+            Ok(n) => log::info!("{n} summaries interrupted by the last shutdown marked as cancelled"),
+            Err(e) => log::warn!("Could not close interrupted summaries: {e}"),
+        }
+
         Ok(DatabaseManager { pool })
     }
 
