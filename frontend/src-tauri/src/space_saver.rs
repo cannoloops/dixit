@@ -121,7 +121,10 @@ pub struct SpaceUsage {
 
 #[tauri::command]
 pub async fn recordings_space_usage<R: Runtime>(app: AppHandle<R>) -> Result<SpaceUsage, String> {
-    let root = load_recording_preferences(&app).await.map(|p| p.save_folder).unwrap_or_else(|_| get_default_recordings_folder());
+    // Where Dixit records and imports, always: the `save_folder` of the preferences is not
+    // read by the saver, and when it differed this counted another folder (0 meetings).
+    let _ = app;
+    let root = get_default_recordings_folder();
     tokio::task::spawn_blocking(move || folder_usage(&root)).await
     .map_err(|e| e.to_string())
 }
