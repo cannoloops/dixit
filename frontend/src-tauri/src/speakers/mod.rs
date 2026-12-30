@@ -247,8 +247,10 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
             let _pending = pending; // the view shows "automatic summary on its way" until this ends
             let _in_use = in_use; // deleting the meeting meanwhile leaves the folder where it is
             // Taken now: the next recording sets it again.
-            let final_pass =
-                crate::audio::transcription::engine::FINAL_PASS.swap(false, std::sync::atomic::Ordering::SeqCst);
+            let final_pass = has_audio_for_final_pass(
+                crate::audio::transcription::engine::FINAL_PASS.swap(false, std::sync::atomic::Ordering::SeqCst),
+                &folder,
+            );
             // large-v3 and the attribution in the DB need the meeting's row.
             wait_for_meeting(&pool(&app), &folder).await;
             // "Transcript saved" is said only when the final pass did not fail (it says so itself).
@@ -423,6 +425,13 @@ pub(crate) fn finish_recovered<R: Runtime>(app: &AppHandle<R>, folder: PathBuf) 
 
 /// The final pass runs when Whisper is the configured model (live was on Parakeet) and it has not
 /// rewritten this transcript yet (it stamps `retranscribed_at`).
+/// The final pass reads the mixed audio: with «Salva le registrazioni audio» off there is none
+/// (the speaker tracks do not count) and the live transcript stays, without the false
+/// "final transcription failed" at every stop.
+fn has_audio_for_final_pass(asked: bool, folder: &Path) -> bool {
+    asked && crate::audio::retranscription::find_audio_file(folder).is_ok()
+}
+
 async fn needs_final_pass<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> bool {
     let done = std::fs::read_to_string(folder.join("metadata.json"))
         .ok()
@@ -527,6 +536,17 @@ mod tests {
         assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stop);
         std::fs::write(folder.path().join("metadata.json"), r#"{"status":"recording"}"#).unwrap();
         assert!(chrono::Utc::now() - stopped_at(folder.path()) < chrono::Duration::seconds(5), "unknown: now, as before");
+    }
+
+    #[test]
+    fn a_stop_without_saved_audio_asks_for_no_final_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(tracks::MIC_TRACK), b"x").unwrap();
+        std::fs::write(dir.path().join(tracks::SYS_TRACK), b"x").unwrap();
+        assert!(!has_audio_for_final_pass(true, dir.path()), "the speaker tracks are not the recording");
+        std::fs::write(dir.path().join("audio.mp4"), b"x").unwrap();
+        assert!(has_audio_for_final_pass(true, dir.path()));
+        assert!(!has_audio_for_final_pass(false, dir.path()));
     }
 
     #[test]
