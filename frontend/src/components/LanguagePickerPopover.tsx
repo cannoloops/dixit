@@ -114,13 +114,13 @@ export function LanguagePickerPopover({
                 type="button"
                 aria-pressed={value === opt.code}
                 onClick={() => onChange(opt.code)}
-                className={`${OPTION_CLASS} ${value === opt.code ? "font-medium text-primary" : ""}`}
+                className={`${OPTION_CLASS} ${value === opt.code ? "font-medium" : ""}`}
               >
                 <span>
                   {opt.label}{" "}
                   <span className="text-xs text-muted-foreground">({opt.code})</span>
                 </span>
-                {value === opt.code && <Check className="h-4 w-4" aria-hidden="true" />}
+                {value === opt.code && <Check className="h-4 w-4 text-primary" aria-hidden="true" />}
               </button>
             ))}
             <div className="my-1 h-px bg-border" />
@@ -132,7 +132,7 @@ export function LanguagePickerPopover({
             type="button"
             aria-pressed={value === null}
             onClick={() => onChange(null)}
-            className={`${OPTION_CLASS} ${value === null ? "font-medium text-primary" : ""}`}
+            className={`${OPTION_CLASS} ${value === null ? "font-medium" : ""}`}
           >
             <span className="flex flex-col">
               <span>{t("autoLang")}</span>
@@ -140,7 +140,7 @@ export function LanguagePickerPopover({
                 <span className="text-xs font-normal text-muted-foreground">{autoSubtitle}</span>
               )}
             </span>
-            {value === null && <Check className="h-4 w-4" aria-hidden="true" />}
+            {value === null && <Check className="h-4 w-4 text-primary" aria-hidden="true" />}
           </button>
         )}
 
@@ -156,13 +156,13 @@ export function LanguagePickerPopover({
             type="button"
             aria-pressed={value === opt.code}
             onClick={() => onChange(opt.code)}
-            className={`${OPTION_CLASS} ${value === opt.code ? "font-medium text-primary" : ""}`}
+            className={`${OPTION_CLASS} ${value === opt.code ? "font-medium" : ""}`}
           >
             <span>
               {opt.label}{" "}
               <span className="text-xs text-muted-foreground">({opt.code})</span>
             </span>
-            {value === opt.code && <Check className="h-4 w-4" aria-hidden="true" />}
+            {value === opt.code && <Check className="h-4 w-4 text-primary" aria-hidden="true" />}
           </button>
         ))}
 

@@ -14,6 +14,7 @@ import {
 } from '@/lib/transcription-model-readiness';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE = 'TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED';
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE = t('runtimeInitFailed');
@@ -62,11 +63,11 @@ export function useRecordingStart(
     const now = new Date();
     const day = String(now.getDate()).padStart(2, '0');
     const month = String(now.getMonth() + 1).padStart(2, '0');
-    const year = String(now.getFullYear()).slice(-2);
+    const year = now.getFullYear();
     const hours = String(now.getHours()).padStart(2, '0');
     const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-    return `Meeting ${day}_${month}_${year}_${hours}_${minutes}_${seconds}`;
+    // Same shape as the automatic titles, so the views hide the date they already show.
+    return `${t('defaultTitle')} ${day}-${month}-${year} ${hours}.${minutes}`;
   }, []);
 
   const getTranscriptionProvider = useCallback(async (): Promise<string> => {
@@ -280,7 +281,7 @@ export function useRecordingStart(
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
               if (!isRuntimeError) {
-                toast.error(t('startFailedTitle'), { description: errorMsg });
+                toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
               }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
@@ -378,7 +379,7 @@ export function useRecordingStart(
             ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
             : errorMsg);
           if (!isRuntimeError) {
-            toast.error(t('startFailedTitle'), { description: errorMsg });
+            toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
           }
         }
         Analytics.trackButtonClick('start_recording_error', 'sidebar_direct');

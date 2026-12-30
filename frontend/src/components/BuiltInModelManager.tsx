@@ -6,8 +6,19 @@ import { listen } from '@tauri-apps/api/event';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { formatSummaryModelSizeLabelFromMb } from '@/lib/onboarding-summary-model';
+import { decimal } from '@/lib/utils';
 import { t } from '@/i18n/models';
 import { ModelList, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
+
+// The Rust list is Italian only; a model missing here shows the Rust text.
+const DESCRIPTIONS: Record<string, Parameters<typeof t>[0] | undefined> = {
+  'gemma4:e4b': 'descGemma4E4b',
+  'gemma4:26b-a4b': 'descGemma426b',
+  'qwen3.5:2b': 'descQwen2b',
+  'qwen3.5:4b': 'descQwen4b',
+  'gemma3:4b': 'descGemma34b',
+  'gemma3:1b': 'descGemma31b',
+};
 
 interface ModelInfo {
   name: string;
@@ -254,7 +265,7 @@ export function BuiltInModelManager({
         progress: progress ?? 0,
         info:
           info?.totalMb > 0
-            ? `${info.downloadedMb.toFixed(1)} / ${info.totalMb.toFixed(1)} MiB${info.speedMbps > 0 ? ` · ${info.speedMbps.toFixed(1)} MiB/s` : ''}`
+            ? `${decimal(info.downloadedMb)} / ${decimal(info.totalMb)} MiB${info.speedMbps > 0 ? ` · ${decimal(info.speedMbps)} MiB/s` : ''}`
             : undefined,
       };
     }
@@ -293,8 +304,9 @@ export function BuiltInModelManager({
       <div className={cn(layout === 'dialog' && 'max-h-[50vh] overflow-y-auto pr-2')}>
         <ModelList>
           {models.map((model) => {
-            const sizeLabel = formatSummaryModelSizeLabelFromMb(model.size_mb);
-            const detail = [model.description, t('contextTokens', { count: model.context_size })]
+            const sizeLabel = formatSummaryModelSizeLabelFromMb(model.size_mb, decimal);
+            const description = DESCRIPTIONS[model.name];
+            const detail = [description ? t(description) : model.description, t('contextTokens', { count: model.context_size })]
               .filter(Boolean)
               .join(' · ');
             const state = toRowState(model);

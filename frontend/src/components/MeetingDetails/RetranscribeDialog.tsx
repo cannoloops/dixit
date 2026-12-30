@@ -26,6 +26,7 @@ import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionMod
 import Analytics from '@/lib/analytics';
 import { Progress } from '../ui/progress';
 import { t } from '@/i18n/meeting';
+import { userError } from '@/lib/userError';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -311,7 +312,7 @@ export function RetranscribeDialog({
                   <span className="text-sm font-medium">{t('language')}</span>
                 </div>
                 <Select value={selectedLang} onValueChange={setSelectedLang}>
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger className="w-full" aria-label={t('language')}>
                     <SelectValue placeholder={t('chooseLanguage')} />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
@@ -342,7 +343,7 @@ export function RetranscribeDialog({
                 <span className="text-sm font-medium">{t('model')}</span>
               </div>
               <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger className="w-full" aria-label={t('model')}>
                   <SelectValue placeholder={loadingModels ? t('loadingModels') : t('chooseTranscriptionModel')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -371,7 +372,9 @@ export function RetranscribeDialog({
           )}
 
           {error && (
-            <p role="alert" className="rounded-md border border-error/30 p-3 text-sm text-error">{error}</p>
+            <p role="alert" className="rounded-md border border-error/30 p-3 text-sm text-error">
+              <span className="font-medium">{t('rtFailed')}.</span> {userError(error)}
+            </p>
           )}
         </div>
 

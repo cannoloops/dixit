@@ -12,6 +12,7 @@ import { storageService } from '@/services/storageService';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 interface AudioRecoveryStatus {
   status: string; // "success" | "partial" | "failed" | "none"
@@ -150,7 +151,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
             status: 'failed',
             chunk_count: 0,
             estimated_duration_seconds: 0,
-            message: error instanceof Error ? error.message : 'Unknown error'
+            message: userError(error)
           };
         }
       } else {
@@ -176,40 +177,45 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         duration: (t as any).duration,
       }));
 
-      // 6. Save to backend database using existing save utilities
-      const saveResponse = await storageService.saveMeeting(
-        metadata.title,
-        formattedTranscripts,
-        folderPath ?? null
-      );
+      // 6. Save to backend database, unless an earlier attempt already did (audio merge failed then)
+      let savedMeetingId = metadata.recoveredMeetingId;
+      if (!savedMeetingId) {
+        const saveResponse = await storageService.saveMeeting(
+          metadata.title,
+          formattedTranscripts,
+          folderPath ?? null
+        );
+        savedMeetingId = saveResponse.meeting_id;
 
-      const savedMeetingId = saveResponse.meeting_id;
-
-      try {
-        await applyPinnedSummaryLanguageToMeeting(savedMeetingId);
-      } catch (error) {
-        console.warn('Failed to apply pinned summary language to recovered meeting:', error);
-        toast.warning(t('summaryLangNotApplied'), {
-          description: t('summaryLangNotAppliedDesc'),
-        });
-      }
-
-      // 7. Mark as saved in IndexedDB
-      await indexedDBService.markMeetingSaved(meetingId);
-
-
-      // 8. Clean up checkpoint files, only once the audio is safely merged: they are its only copy.
-      if (folderPath && audioRecoveryStatus?.status === 'success') {
         try {
-          await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
+          await applyPinnedSummaryLanguageToMeeting(savedMeetingId!);
         } catch (error) {
-          // Non-fatal - don't fail recovery if cleanup fails
-          console.warn('Checkpoint cleanup failed (non-fatal):', error);
+          console.warn('Failed to apply pinned summary language to recovered meeting:', error);
+          toast.warning(t('summaryLangNotApplied'), {
+            description: t('summaryLangNotAppliedDesc'),
+          });
         }
       }
 
-      // 9. Remove from recoverable list
-      setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
+      // 7. A failed audio merge keeps the meeting in the list, so it can be tried again
+      if (audioRecoveryStatus?.status === 'failed') {
+        await indexedDBService.saveMeetingMetadata({ ...metadata, folderPath, recoveredMeetingId: savedMeetingId });
+      } else {
+        await indexedDBService.markMeetingSaved(meetingId);
+
+        // 8. Clean up checkpoint files, only once the audio is safely merged: they are its only copy.
+        if (folderPath && audioRecoveryStatus?.status === 'success') {
+          try {
+            await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
+          } catch (error) {
+            // Non-fatal - don't fail recovery if cleanup fails
+            console.warn('Checkpoint cleanup failed (non-fatal):', error);
+          }
+        }
+
+        // 9. Remove from recoverable list
+        setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
+      }
 
       return {
         success: true,

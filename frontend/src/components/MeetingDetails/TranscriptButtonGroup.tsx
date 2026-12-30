@@ -55,7 +55,7 @@ export function TranscriptButtonGroup({
             checked={includeNotes}
             onChange={(e) => onIncludeNotesChange(e.target.checked)}
           />
-          <span className="hidden @md:inline">{t('includeNotes')}</span>
+          <span className="sr-only @md:not-sr-only">{t('includeNotes')}</span>
         </label>
       )}
       <ButtonGroup>

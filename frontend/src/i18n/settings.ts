@@ -14,7 +14,6 @@ export const t = makeT({
     tabSummary: 'Riassunto',
     tabBeta: 'Beta',
     tabAdvanced: 'Avanzate',
-    tabAbout: 'Info',
 
     // Generali
     loadingPreferences: 'Caricamento preferenze…',
@@ -43,7 +42,7 @@ export const t = makeT({
     nativeTeams: 'Offri la trascrizione nativa di Teams',
     nativeTeamsDesc: 'All’avvio di una call compare il pulsante «Trascrizione Teams»: parte solo se lo premi. È visibile a tutti i partecipanti e migliora i nomi dei parlanti.',
     yourName: 'Il tuo nome',
-    yourNameDesc: 'Come appare in Teams (es. Rossi Mario): etichetta i tuoi interventi.',
+    yourNameDesc: 'Come appare in Teams o Meet (es. Rossi Mario): etichetta i tuoi interventi.',
     yourNamePlaceholder: 'Cognome Nome',
     diagnostics: 'Diagnostica Teams',
     diagnosticsDesc: 'Durante una call, salva la struttura della finestra di Teams per correggere il riconoscimento dopo un aggiornamento.',
@@ -72,7 +71,7 @@ export const t = makeT({
     mcpOther: 'Altro',
     mcpHowOther: 'Qualsiasi agente compatibile con MCP via HTTP (Streamable HTTP), senza autenticazione. Indirizzo del server:',
     mcpUsage: '2. Durante una call',
-    mcpUsageDesc: 'Chiedi all’agente, ad esempio: «Cosa ha detto Mario negli ultimi 5 minuti?». I nomi arrivano solo su Teams con i sottotitoli attivi; altrove il testo è senza nome. È la trascrizione veloce: può contenere errori.',
+    mcpUsageDesc: 'Chiedi all’agente, ad esempio: «Cosa ha detto Mario negli ultimi 5 minuti?». I nomi arrivano solo su Teams e Google Meet con i sottotitoli attivi; altrove il testo è senza nome. È la trascrizione veloce: può contenere errori.',
     copy: 'Copia',
     copied: 'Copiato',
 
@@ -84,10 +83,10 @@ export const t = makeT({
     saveLocation: 'Cartella di salvataggio',
     defaultFolder: 'Cartella predefinita',
     fileFormat: 'Formato file',
-    fileNameHint: 'Nome del file: recording_AAAAMMGG_OOMMSS.{ext}',
+    fileNameHint: 'Nome del file: audio.{ext}',
     spaceSection: 'Spazio su disco',
     spaceRecordings: 'Totale registrazioni',
-    spaceRecordingsDesc: '{n} riunioni',
+    spaceRecordingsDesc: 'Riunioni: {n}',
     spaceAudio: 'Audio',
     spaceOther: 'Trascrizioni e altro',
     spaceOtherDesc: 'Trascrizioni, note, parlanti e metadati delle riunioni.',
@@ -107,6 +106,7 @@ export const t = makeT({
     openFolderFailed: 'Impossibile aprire la cartella',
     tierBackground: 'Continua in sottofondo',
     tierSwitched: 'Modelli passati al livello {tier}',
+    tierAlreadyDownloading: 'Un download è già in corso: aspetta che finisca.',
     devicesSaved: 'Dispositivi predefiniti salvati',
     devicesSavedDesc: 'Microfono: {mic}, audio di sistema: {system}',
     devicesNotSaved: 'Dispositivi predefiniti non salvati',
@@ -133,23 +133,17 @@ export const t = makeT({
     levelMonitorError: 'Impossibile avviare il monitoraggio dei livelli audio',
 
     // Backend audio
-    backendTitle: 'Backend audio di sistema',
-    backendDesc: 'Cambia solo come viene catturato l’audio di sistema (il microfono usa sempre il metodo predefinito). Se hai problemi prova un altro backend: vale dalle prossime registrazioni.',
-    backendLoadError: 'Impossibile caricare i backend audio. Riavvia l’app e riprova.',
-    backendChangeError: 'Impossibile cambiare backend. Riprova.',
-    backendActive: 'Attivo',
-    backendUnavailable: 'Non disponibile',
 
     // Trascrizione
     transcriptSection: 'Motore di trascrizione',
-    transcriptDesc: 'Le riunioni si trascrivono sul tuo Mac in due passaggi: uno veloce durante la call, uno accurato quando premi Termina.',
+    transcriptDesc: 'Le riunioni si trascrivono sul tuo Mac in due passaggi: uno veloce durante la call, uno accurato quando premi Ferma.',
     transcriptModel: 'Modello di trascrizione',
     transcriptLive: 'Trascrizione live',
     transcriptLiveDesc: 'Quella che vedi durante la call e che leggono gli agenti via MCP.',
     transcriptLiveParakeet: 'Parakeet: veloce, mostra le parole mentre parli',
     transcriptLiveWhisper: 'Whisper, come la definitiva: scarica un modello Parakeet per un live più veloce.',
     transcriptFinal: 'Trascrizione definitiva',
-    transcriptFinalDesc: 'Quando premi Termina la registrazione viene ritrascritta con questo modello: è il testo che resta salvato.',
+    transcriptFinalDesc: 'Quando premi Ferma la registrazione viene ritrascritta con questo modello: è il testo che resta salvato.',
     transcriptFinalSameDesc: 'Lo stesso modello fa il live e il testo salvato.',
     transcriptParakeetOnlyDesc: 'Parakeet fa sia il live sia il testo salvato, senza un secondo passaggio. Scegli Whisper per una definitiva più accurata.',
     selectProvider: 'Scegli il motore',
@@ -169,7 +163,7 @@ export const t = makeT({
     autoSummaryDesc: 'Genera il riassunto appena è pronta la trascrizione definitiva, con lo schema adatto al tipo di call.',
     summaryModelSection: 'Modello per il riassunto',
     summaryModelDesc: 'Configura il modello di IA che genera i riassunti delle riunioni.',
-    summaryModelBundled: 'Gemma 4 E4B, incluso in Dixit',
+    summaryModelBundled: 'Gemma 4 E4B, il modello di Dixit',
     tierSection: 'Livello dei modelli',
     tierSectionDesc: 'Quanto è precisa e quanto pesa la trascrizione definitiva. Il live (Parakeet) e il riassunto (Gemma 4 E4B) sono uguali per tutti i livelli. Cambiando livello, Dixit elimina il modello che non usi più: se torni indietro lo scarica di nuovo.',
     tierBase: 'Base',
@@ -193,7 +187,7 @@ export const t = makeT({
     tierSwitchTo: 'Passa a {tier}',
     expertSection: 'Modalità esperto',
     expertMode: 'Scegli i modelli',
-    expertModeDesc: 'Dixit usa i modelli inclusi: Parakeet per il live, Whisper del livello scelto per la definitiva, Gemma 4 E4B per il riassunto. Attiva solo per cambiarli o usare un servizio esterno.',
+    expertModeDesc: 'Dixit usa i suoi modelli, scaricati al primo avvio: Parakeet per il live, Whisper del livello scelto per la definitiva, Gemma 4 E4B per il riassunto. Attiva solo per cambiarli o usare un servizio esterno.',
     modelLoadError: 'Impossibile caricare le impostazioni del modello',
     modelSaved: 'Impostazioni del modello salvate',
     modelNotSaved: 'Impostazioni del modello non salvate',
@@ -241,8 +235,6 @@ export const t = makeT({
     betaImportDesc: 'Importa file audio da trascrivere, oppure ritrascrivi riunioni esistenti con impostazioni di lingua diverse.',
 
     // Moduli
-    showPassword: 'Mostra password',
-    hidePassword: 'Nascondi password',
   },
   en: {
     localOnly: 'Dixit sends no usage analytics. Audio and transcripts stay on your Mac; the text leaves it only if you pick a cloud provider for the summary.',
@@ -256,7 +248,6 @@ export const t = makeT({
     tabSummary: 'Summary',
     tabBeta: 'Beta',
     tabAdvanced: 'Advanced',
-    tabAbout: 'About',
 
     // General
     loadingPreferences: 'Loading preferences…',
@@ -285,7 +276,7 @@ export const t = makeT({
     nativeTeams: 'Offer Teams native transcription',
     nativeTeamsDesc: 'When a call starts, a “Teams transcription” button appears: it starts only if you press it. Visible to all participants; improves speaker names.',
     yourName: 'Your name',
-    yourNameDesc: 'As it appears in Teams (e.g. Rossi Mario): labels your turns.',
+    yourNameDesc: 'As it appears in Teams or Meet (e.g. Rossi Mario): labels your turns.',
     yourNamePlaceholder: 'Surname First name',
     diagnostics: 'Teams diagnostics',
     diagnosticsDesc: 'During a call, saves the structure of the Teams window so recognition can be fixed after an update.',
@@ -314,7 +305,7 @@ export const t = makeT({
     mcpOther: 'Other',
     mcpHowOther: 'Any agent that supports MCP over HTTP (Streamable HTTP), no authentication. Server address:',
     mcpUsage: '2. During a call',
-    mcpUsageDesc: 'Ask the agent, for example: “What did Mario say in the last 5 minutes?”. Names come only on Teams with live captions on; elsewhere lines have no speaker. It is the fast transcript: expect errors.',
+    mcpUsageDesc: 'Ask the agent, for example: “What did Mario say in the last 5 minutes?”. Names come only on Teams and Google Meet with captions on; elsewhere lines have no speaker. It is the fast transcript: expect errors.',
     copy: 'Copy',
     copied: 'Copied',
 
@@ -326,10 +317,10 @@ export const t = makeT({
     saveLocation: 'Save location',
     defaultFolder: 'Default folder',
     fileFormat: 'File format',
-    fileNameHint: 'File name: recording_YYYYMMDD_HHMMSS.{ext}',
+    fileNameHint: 'File name: audio.{ext}',
     spaceSection: 'Disk space',
     spaceRecordings: 'Total recordings',
-    spaceRecordingsDesc: '{n} meetings',
+    spaceRecordingsDesc: 'Meetings: {n}',
     spaceAudio: 'Audio',
     spaceOther: 'Transcripts and other files',
     spaceOtherDesc: 'Transcripts, notes, speakers and meeting metadata.',
@@ -349,6 +340,7 @@ export const t = makeT({
     openFolderFailed: "Couldn't open the folder",
     tierBackground: 'Continue in the background',
     tierSwitched: 'Models switched to the {tier} tier',
+    tierAlreadyDownloading: 'A download is already running: wait for it to finish.',
     devicesSaved: 'Default devices saved',
     devicesSavedDesc: 'Microphone: {mic}, system audio: {system}',
     devicesNotSaved: 'Default devices not saved',
@@ -375,12 +367,6 @@ export const t = makeT({
     levelMonitorError: 'Could not start audio level monitoring',
 
     // Audio backend
-    backendTitle: 'System audio backend',
-    backendDesc: 'Only changes how system audio is captured (the microphone always uses the default method). If you have problems, try another backend: it applies to new recordings.',
-    backendLoadError: 'Could not load audio backends. Restart the app and try again.',
-    backendChangeError: 'Could not change backend. Try again.',
-    backendActive: 'Active',
-    backendUnavailable: 'Unavailable',
 
     // Transcription
     transcriptSection: 'Transcription engine',
@@ -411,7 +397,7 @@ export const t = makeT({
     autoSummaryDesc: 'Generate the summary as soon as the final transcript is ready, with the template that fits the call type.',
     summaryModelSection: 'Summary model',
     summaryModelDesc: 'Configure the AI model that generates meeting summaries.',
-    summaryModelBundled: 'Gemma 4 E4B, included in Dixit',
+    summaryModelBundled: 'Gemma 4 E4B, Dixit\'s model',
     tierSection: 'Model tier',
     tierSectionDesc: 'How accurate and how heavy the final transcript is. The live transcript (Parakeet) and the summary (Gemma 4 E4B) are the same on every tier. When you switch tier, Dixit deletes the model you no longer use: if you go back, it downloads it again.',
     tierBase: 'Base',
@@ -435,7 +421,7 @@ export const t = makeT({
     tierSwitchTo: 'Switch to {tier}',
     expertSection: 'Expert mode',
     expertMode: 'Choose models',
-    expertModeDesc: 'Dixit uses its bundled models: Parakeet for the live, Whisper of the chosen tier for the final transcript, Gemma 4 E4B for the summary. Turn on only to change them or use an external provider.',
+    expertModeDesc: 'Dixit uses its own models, downloaded on first launch: Parakeet for the live, Whisper of the chosen tier for the final transcript, Gemma 4 E4B for the summary. Turn on only to change them or use an external provider.',
     modelLoadError: 'Could not load model settings',
     modelSaved: 'Model settings saved',
     modelNotSaved: 'Model settings not saved',
@@ -483,7 +469,5 @@ export const t = makeT({
     betaImportDesc: 'Import audio files to transcribe, or retranscribe existing meetings with different language settings.',
 
     // Forms
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
   },
 });

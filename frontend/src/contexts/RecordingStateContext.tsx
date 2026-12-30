@@ -258,14 +258,10 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     let unlistenFailed: (() => void) | undefined;
     let unlistenMicUnavailable: (() => void) | undefined;
     let unlistenExhausted: (() => void) | undefined;
-    // Errori dello stream audio: il messaggio del core è in inglese, il testo mostrato è nostro.
+    // Errori audio: il core manda un testo già tradotto («titolo. corpo»), mostrato così com'è.
     const audioError = listen('recording-error', (event) => {
       console.error('[RecordingStateContext] recording-error →', event.payload);
-      toast.error(t('audioErrorTitle'), {
-        id: 'recording-error',
-        description: t('audioErrorDesc'),
-        duration: Infinity,
-      });
+      toast.error(String(event.payload), { id: 'recording-error', duration: Infinity });
     });
     audioError.catch((e) => console.error('[RecordingStateContext] recording-error listener failed:', e));
 

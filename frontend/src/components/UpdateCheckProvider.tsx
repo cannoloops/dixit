@@ -7,6 +7,7 @@ import { useUpdateCheck } from '@/hooks/useUpdateCheck';
 import { UpdateInfo } from '@/services/updateService';
 import { UpdateDialog } from './UpdateDialog';
 import { setUpdateDialogCallback, showUpdateNotification } from './UpdateNotification';
+import { userError } from '@/lib/userError';
 
 interface UpdateCheckContextType {
   updateInfo: UpdateInfo | null;
@@ -50,7 +51,7 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
         if (info?.available) setShowDialog(true);
         else toast.success(t('upToDate'));
       } catch (error) {
-        toast.error(t('updateCheckFailed', { error: error instanceof Error ? error.message : String(error) }));
+        toast.error(t('updateCheckFailed', { error: userError(error) }));
       }
     };
 

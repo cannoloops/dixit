@@ -210,8 +210,8 @@ const NoteLine = memo(function NoteLine({
                             }}
                             aria-label={t('noteEdit')}
                         />
-                        <Button size="sm" variant="ghost" onClick={commit} aria-label={t('noteEdit')}><Check /></Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(false)} aria-label="Esc"><X /></Button>
+                        <Button size="sm" variant="ghost" onClick={commit} aria-label={t('noteSave')}><Check /></Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(false)} aria-label={t('noteCancel')}><X /></Button>
                     </>
                 ) : (
                     <>
@@ -411,7 +411,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     };
 
     const partialLine = partial && (
-        <div className="opacity-50">
+        <div className="italic text-muted-foreground [&_p]:text-muted-foreground">
             <TranscriptLine
                 segment={{ id: 'partial', timestamp: partial.start, text: partial.text }}
                 visibleText={partial.text}
@@ -440,7 +440,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     );
 
     return (
-        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-4 py-2">
+        <div ref={scrollRef} tabIndex={0} role="region" aria-label={t('transcriptRegion')} className="flex h-full flex-col overflow-y-auto px-4 py-2">
             {segments.length === 0 && !partial ? (
                 <p className="mx-auto w-full max-w-[60ch] pt-10 text-sm text-muted-foreground">
                     {isRecording ? (isPaused ? t('pausedEmpty') : t('listeningEmpty')) : t('noTranscript')}

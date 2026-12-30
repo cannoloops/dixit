@@ -188,15 +188,6 @@ export class RecordingService {
   }
 
   /**
-   * Listen for speech-detected event (VAD)
-   * @param callback - Function to call when speech is detected
-   * @returns Promise that resolves to unlisten function
-   */
-  async onSpeechDetected(callback: () => void): Promise<UnlistenFn> {
-    return listen('speech-detected', callback);
-  }
-
-  /**
    * Listen for mic-device-switched event (mid-recording mic hot-swap succeeded)
    * @param callback - Function to call when the mic is switched to a new device
    * @returns Promise that resolves to unlisten function

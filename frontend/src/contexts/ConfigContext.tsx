@@ -5,6 +5,8 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
+import { t as tSettings } from '@/i18n/settings';
+import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
 import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
 import { t } from '@/i18n/settings';
@@ -169,7 +171,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
 
   // Dixit: the backend starts the summary after the final transcript, so it needs this setting.
   useEffect(() => {
-    invoke('api_set_auto_summary', { enabled: isAutoSummary }).catch(console.error);
+    invoke('api_set_auto_summary', { enabled: isAutoSummary }).catch((error) => {
+      console.error('Failed to set the automatic summary:', error);
+      toast.error(tSettings('prefNotSaved'), { description: String(error) });
+    });
   }, [isAutoSummary]);
 
   // Beta features state (localStorage)

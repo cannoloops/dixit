@@ -12,6 +12,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { SettingsSection, SettingRow } from '@/components/molecules/form-components/setting-row';
 import { t } from '@/i18n/settings';
 import { formatBytes } from '@/lib/utils';
+import { userError } from '@/lib/userError';
 
 export interface RecordingPreferences {
   save_folder: string;
@@ -173,7 +174,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       console.error('Failed to save recording preferences:', error);
       setPreferences(preferences);
       toast.error(t('devicesNotSaved'), {
-        description: error instanceof Error ? error.message : String(error)
+        description: userError(error)
       });
       return false;
     } finally {

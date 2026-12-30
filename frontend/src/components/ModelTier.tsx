@@ -61,8 +61,9 @@ function useTiers(onFailure?: (error: string) => void) {
       await reload();
       return true;
     } catch (e) {
-      setError(String(e));
-      onFailure?.(String(e));
+      const message = String(e).includes('already in progress') ? t('tierAlreadyDownloading') : String(e);
+      setError(message);
+      onFailure?.(message);
       return false;
     } finally {
       setBusy(null);
