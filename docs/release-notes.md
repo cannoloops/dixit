@@ -1,3 +1,19 @@
+**Novità in 1.0.5**
+- La ricerca nella barra laterale trova le parole in qualsiasi ordine, cerca anche in note e riassunti e apre la riunione nel punto trovato.
+- Il riassunto si legge bene alla dimensione normale della finestra; le tabelle si vedono sempre come tabelle, con le stesse colonne, e titoli ed etichette seguono le maiuscole dell'italiano.
+- Il riassunto non cambia più il titolo che hai dato tu a una riunione, e tra i partecipanti mette solo i nomi detti nella call.
+- Se chiudi Dixit mentre registri, o subito dopo lo stop, la riunione viene salvata prima di uscire.
+- Con il disco pieno Dixit avvisa, tiene l'audio e riprova; l'audio già scritto non si perde.
+- Se il microfono o l'audio di sistema si perdono durante una call, Dixit salva, avvisa e prova a ripartire; ti avverte anche quando sta registrando solo il tuo microfono.
+- Trascrizione definitiva, «Ritrascrivi» e Importa si mettono in coda, mostrano a che punto sono e si possono annullare; «Ritrascrivi» conserva i nomi dei parlanti.
+- Le note scritte durante la registrazione si possono correggere ed eliminare subito.
+- «Copia» della trascrizione riporta chi parla; la copia del riassunto non porta più l'ID della riunione.
+- Importa accetta anche M4A e AAC; un file importato ha la sua trascrizione leggibile nella cartella e il riassunto nella lingua che hai fissato.
+- Prima di scaricare i modelli Dixit controlla lo spazio libero, e un download interrotto riprende da dove era arrivato.
+- Conferme vere prima di eliminare o annullare, errori spiegati con «Riprova», e la barra laterale resta aperta o chiusa come l'hai lasciata.
+- «Annulla registrazione» sposta la cartella nel Cestino invece di cancellarla.
+- Per gli agenti: ricerca e lettura delle riunioni più precise, e `get_meeting` non ripete il riassunto a ogni pagina.
+
 **Novità in 1.0.4**
 - Tre livelli per la trascrizione definitiva, Base, Medio e Alto: più veloce e leggera o più precisa. Li trovi in Impostazioni › Trascrizione, con quello consigliato per il tuo Mac.
 - Al primo avvio Dixit scarica il livello adatto al tuo Mac: sui Mac meno potenti la trascrizione definitiva arriva molto prima.
