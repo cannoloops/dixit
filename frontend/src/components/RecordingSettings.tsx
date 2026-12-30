@@ -87,7 +87,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const handleAutoSaveToggle = async (enabled: boolean) => {
     const newPreferences = { ...preferences, auto_save: enabled };
     setPreferences(newPreferences);
-    await savePreferences(newPreferences);
+    await savePreferences(newPreferences, false);
 
     // Track auto-save setting change
     await Analytics.track('auto_save_recording_toggled', {
@@ -157,11 +157,16 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences) => {
+  const savePreferences = async (prefs: RecordingPreferences, devicesChanged = true) => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
       onSave?.(prefs);
+
+      if (!devicesChanged) {
+        toast.success(t('prefSaved'));
+        return true;
+      }
 
       // Show success toast with device details
       const micDevice = prefs.preferred_mic_device || t('defaultValue');
