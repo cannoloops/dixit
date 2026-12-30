@@ -125,7 +125,6 @@ export function SummaryModelSettings({ refetchTrigger, picker }: SummaryModelSet
         </div>
         <ModelSettingsModal
           modelConfig={modelConfig}
-          setModelConfig={setModelConfig}
           onSave={handleSaveModelConfig}
           skipInitialFetch={true}
         />

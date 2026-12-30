@@ -84,6 +84,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
   const [currentBlocks, setCurrentBlocks] = useState<Block[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const isContentLoaded = useRef(false);
+  const revision = useRef(0); // a save must not mark as saved what was typed while it ran
 
   // Create BlockNote editor for markdown parsing
   const editor = useCreateBlockNote({
@@ -125,6 +126,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
   const handleEditorChange = useCallback((blocks: Block[]) => {
     // Only set dirty flag if content has finished loading
     if (isContentLoaded.current) {
+      revision.current += 1;
       setCurrentBlocks(blocks);
       setIsDirty(true);
     }
@@ -141,6 +143,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
     if (!onSave || !isDirty) return;
 
     setIsSaving(true);
+    const saving = revision.current;
     try {
       console.log('💾 Saving BlockNote content...');
 
@@ -158,7 +161,7 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
       }
 
       await onSave(saveData);
-      setIsDirty(false);
+      if (revision.current === saving) setIsDirty(false);
       console.log('✅ Save successful');
     } catch (error) {
       console.error('❌ Save failed:', error);
@@ -177,6 +180,16 @@ export const BlockNoteSummaryView = forwardRef<BlockNoteSummaryViewRef, BlockNot
     if (discarded.current) return;
     saveOnLeave.current().catch((error) => toast.error(t('summaryNotSaved'), { description: String(error) }));
   }, []);
+
+  // And shortly after an edit: a window reload (tray, cancelled recording) skips the unmount.
+  useEffect(() => {
+    if (!isDirty) return;
+    const timer = setTimeout(() => {
+      // A failure stays dirty: the save on leaving reports it.
+      if (!discarded.current) saveOnLeave.current().catch(console.error);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [isDirty, currentBlocks]);
 
   // Expose methods to parent via ref
   useImperativeHandle(ref, () => ({

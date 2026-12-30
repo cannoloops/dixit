@@ -100,3 +100,42 @@ export async function cancelSummaryJob(job: SummaryJob): Promise<boolean> {
     refreshSummariesInProgress();
   }
 }
+
+/** The final transcript under way, also when no summary is waiting for it. */
+export interface FinalPass {
+  meeting_id: string;
+  progress: number;
+}
+
+let finalPass: FinalPass | null = null;
+const passListeners = new Set<() => void>();
+let passUnlisten: Array<Promise<() => void>> = [];
+
+function setFinalPass(next: FinalPass | null) {
+  finalPass = next;
+  passListeners.forEach((listener) => listener());
+}
+
+function subscribeFinalPass(listener: () => void) {
+  passListeners.add(listener);
+  if (passListeners.size === 1) {
+    passUnlisten = [
+      listen<{ meeting_id: string; progress_percentage: number }>('retranscription-progress', ({ payload }) =>
+        setFinalPass({ meeting_id: payload.meeting_id, progress: payload.progress_percentage })
+      ),
+      listen('retranscription-complete', () => setFinalPass(null)),
+      listen('retranscription-error', () => setFinalPass(null)),
+    ];
+  }
+  return () => {
+    passListeners.delete(listener);
+    if (passListeners.size === 0) {
+      passUnlisten.forEach((off) => off.then((fn) => fn()).catch(() => {}));
+      passUnlisten = [];
+    }
+  };
+}
+
+export function useFinalPass(): FinalPass | null {
+  return useSyncExternalStore(subscribeFinalPass, () => finalPass, () => null);
+}
