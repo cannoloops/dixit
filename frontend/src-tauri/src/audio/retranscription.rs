@@ -41,6 +41,30 @@ fn cancel_waiting_or_running() -> bool {
     }
 }
 
+/// Meetings with a manual retranscription in the queue or running: a second «Ritrascrivi» on
+/// the same meeting would wait its turn and then redo the whole thing.
+static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Held from the request to the end of the job.
+struct Asked(String);
+
+impl Asked {
+    fn claim(meeting_id: &str) -> Option<Self> {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.iter().any(|id| id == meeting_id) {
+            return None;
+        }
+        asked.push(meeting_id.to_string());
+        Some(Self(meeting_id.to_string()))
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| id != &self.0);
+    }
+}
+
 /// The engine's turn for a manual retranscription; None if it was cancelled while it waited.
 async fn wait_turn_cancellable() -> Option<tokio::sync::OwnedMutexGuard<()>> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -925,12 +949,20 @@ pub async fn start_retranscription_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
+    let asked = Asked::claim(&meeting_id).ok_or_else(|| {
+        crate::i18n::tr(
+            "Questa riunione è già in ritrascrizione o in coda.",
+            "This meeting is already being retranscribed or is in the queue.",
+        )
+        .to_string()
+    })?;
     // Clone values for the spawned task
     let meeting_id_clone = meeting_id.clone();
 
     // Spawn the retranscription in a background task. It waits its turn behind a final pass or
     // an import instead of failing, and «Annulla» reaches it there too.
     tauri::async_runtime::spawn(async move {
+        let _asked = asked; // through the attribution that follows too
         let folder = std::path::PathBuf::from(&meeting_folder_path);
         if super::common::batch_job_running() {
             let _ = app.emit(
@@ -1093,6 +1125,15 @@ mod tests {
         assert!(keeps_live_transcript(0, 12));
         assert!(!keeps_live_transcript(0, 0), "a silent recording is just empty");
         assert!(!keeps_live_transcript(9, 12));
+    }
+
+    #[test]
+    fn a_second_ritrascrivi_on_the_same_meeting_is_refused_until_the_first_ends() {
+        let first = Asked::claim("meeting-twice").expect("the first request");
+        assert!(Asked::claim("meeting-twice").is_none(), "queued or running: not a second time");
+        assert!(Asked::claim("meeting-other").is_some(), "another meeting waits its turn as before");
+        drop(first);
+        assert!(Asked::claim("meeting-twice").is_some(), "done (or cancelled): it can be asked again");
     }
 
     #[tokio::test]
