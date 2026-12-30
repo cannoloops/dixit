@@ -99,27 +99,39 @@ async fn serve(listener: TcpListener, source: PoolSource) {
     }
 }
 
+/// How long a client may take to send its request (headers, then body). A connection that opens
+/// and sends nothing would otherwise hold its task and socket for as long as Dixit runs.
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+
+async fn in_time<T>(read: impl std::future::Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    tokio::time::timeout(READ_TIMEOUT, read).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
 /// One request per connection (`Connection: close`).
 async fn handle(stream: TcpStream, source: &PoolSource) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream).take(MAX_REQUEST);
-    let mut line = String::new();
-    reader.read_line(&mut line).await?;
-    let mut parts = line.split_whitespace();
-    let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
-    let (mut len, mut has_origin) = (0usize, false);
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 || line.trim().is_empty() {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            match key.trim().to_ascii_lowercase().as_str() {
-                "content-length" => len = value.trim().parse().unwrap_or(0),
-                "origin" => has_origin = true,
-                _ => {}
+    let (method, path, len, has_origin) = in_time(async {
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        let mut parts = line.split_whitespace();
+        let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+        let (mut len, mut has_origin) = (0usize, false);
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).await? == 0 || line.trim().is_empty() {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':') {
+                match key.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => len = value.trim().parse().unwrap_or(0),
+                    "origin" => has_origin = true,
+                    _ => {}
+                }
             }
         }
-    }
+        Ok((method, path, len, has_origin))
+    })
+    .await?;
 
     // Browsers always send Origin on these requests, local agents don't: refusing it keeps web
     // pages (DNS rebinding included) from reading the transcript.
@@ -133,7 +145,7 @@ async fn handle(stream: TcpStream, source: &PoolSource) -> std::io::Result<()> {
         ("413 Payload Too Large", String::new())
     } else {
         let mut body = vec![0; len];
-        reader.read_exact(&mut body).await?;
+        in_time(reader.read_exact(&mut body)).await?;
         match respond(&body, source).await {
             Some(reply) => ("200 OK", reply.to_string()),
             None => ("202 Accepted", String::new()),
@@ -404,6 +416,21 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn a_client_that_sends_nothing_is_dropped() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, Arc::new(|| None)));
+        for sent in ["", "POST /mcp HTTP/1.1\r\nContent-Length: 50\r\n\r\n{\"half\":"] {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            s.write_all(sent.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            // the server closes the connection instead of waiting forever
+            let closed = tokio::time::timeout(std::time::Duration::from_secs(3), s.read_to_string(&mut out)).await;
+            assert!(closed.is_ok(), "still open after {sent:?}");
+        }
     }
 
     #[tokio::test]
