@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
 import { useTranscripts } from '@/contexts/TranscriptContext';
@@ -78,43 +79,29 @@ export function useRecordingStop(
 
   // Set up recording-stopped listener for meeting navigation
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
+    const pending = listen<{
+      message: string;
+      folder_path?: string;
+      meeting_name?: string;
+    }>('recording-stopped', async (event) => {
+      // Create promise that resolves when sessionStorage is set (prevents race condition)
+      recordingStoppedDataRef.current = (async () => {
+        const { folder_path, meeting_name } = event.payload;
 
-    const setupRecordingStoppedListener = async () => {
-      try {
-        console.log('Setting up recording-stopped listener for navigation...');
-        unlistenFn = await listen<{
-          message: string;
-          folder_path?: string;
-          meeting_name?: string;
-        }>('recording-stopped', async (event) => {
-          // Create promise that resolves when sessionStorage is set (prevents race condition)
-          recordingStoppedDataRef.current = (async () => {
-            const { folder_path, meeting_name } = event.payload;
+        // Store folder_path and meeting_name for later use in handleRecordingStop
+        if (folder_path) {
+          sessionStorage.setItem('last_recording_folder_path', folder_path);
+        }
+        if (meeting_name) {
+          sessionStorage.setItem('last_recording_meeting_name', meeting_name);
+        }
+      })();
 
-            // Store folder_path and meeting_name for later use in handleRecordingStop
-            if (folder_path) {
-              sessionStorage.setItem('last_recording_folder_path', folder_path);
-            }
-            if (meeting_name) {
-              sessionStorage.setItem('last_recording_meeting_name', meeting_name);
-            }
-          })();
-
-        });
-        console.log('Recording stopped listener setup complete');
-      } catch (error) {
-        console.error('Failed to setup recording stopped listener:', error);
-      }
-    };
-
-    setupRecordingStoppedListener();
+    });
+    pending.catch((error) => console.error('Failed to setup recording stopped listener:', error));
 
     return () => {
-      console.log('Cleaning up recording stopped listener...');
-      if (unlistenFn) {
-        unlistenFn();
-      }
+      pending.then((stop) => stop(), () => {});
     };
   }, [router]);
 
@@ -337,7 +324,9 @@ export function useRecordingStop(
           });
 
           // Auto-navigate after a short delay with source parameter
-          setTimeout(() => {
+          setTimeout(async () => {
+            // Nel frattempo può essere partita un'altra call: non toccare la sua trascrizione.
+            if (await invoke<boolean>('is_recording').catch(() => false)) return;
             router.push(`/meeting-details?id=${meetingId}&source=recording`);
             clearTranscripts()
             Analytics.trackPageView('meeting_details');
@@ -398,10 +387,6 @@ export function useRecordingStop(
 
         } catch (saveError) {
           console.error('Failed to save meeting to database:', saveError);
-          setStatus(RecordingStatus.ERROR, saveError instanceof Error ? saveError.message : 'Unknown error');
-          toast.error(t('saveFailed'), {
-            description: saveError instanceof Error ? saveError.message : t('unknownError')
-          });
           throw saveError;
         }
       } else {
@@ -414,7 +399,13 @@ export function useRecordingStop(
       setIsRecordingDisabled(false);
     } catch (error) {
       console.error('Error in handleRecordingStop:', error);
-      setStatus(RecordingStatus.ERROR, error instanceof Error ? error.message : 'Unknown error');
+      const detail = error instanceof Error ? error.message : String(error);
+      setStatus(RecordingStatus.ERROR, detail);
+      toast.error(t('saveFailed'), {
+        id: 'save-failed',
+        description: `${detail}. ${t('saveRecoverHint')}`,
+        duration: Infinity,
+      });
       // isRecording already set to false at function start
       setIsRecordingDisabled(false);
     } finally {
