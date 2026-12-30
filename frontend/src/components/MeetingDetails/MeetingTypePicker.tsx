@@ -23,12 +23,12 @@ interface MeetingTypePickerProps {
   meetingId: string;
   /** Reloads the type when it changes (the classification runs with the summary). */
   refreshKey: string;
-  /** Called after the new type is saved: regenerates the summary with it. */
-  onChanged: () => void;
+  /** A type was chosen. The parent decides when to call `save` (false = it failed) and what follows. */
+  onPick: (save: () => Promise<boolean>) => void;
 }
 
 /** Dixit: call type (SAL, analysis, mix, other) that picks the summary template. */
-export function MeetingTypePicker({ meetingId, refreshKey, onChanged }: MeetingTypePickerProps) {
+export function MeetingTypePicker({ meetingId, refreshKey, onPick }: MeetingTypePickerProps) {
   const [info, setInfo] = useState<{ type: MeetingType; reason: string | null } | null>(null);
 
   useEffect(() => {
@@ -41,13 +41,14 @@ export function MeetingTypePicker({ meetingId, refreshKey, onChanged }: MeetingT
     };
   }, [meetingId, refreshKey]);
 
-  const choose = async (type: MeetingType) => {
+  const save = async (type: MeetingType) => {
     try {
       await invoke('api_set_meeting_type', { meetingId, meetingType: type });
       setInfo({ type, reason: null });
-      onChanged();
+      return true;
     } catch (error) {
       toast.error(t('typeSaveFailed'), { description: String(error) });
+      return false;
     }
   };
 
@@ -66,7 +67,7 @@ export function MeetingTypePicker({ meetingId, refreshKey, onChanged }: MeetingT
         {TYPES.map((type) => (
           <DropdownMenuItem
             key={type}
-            onClick={() => void choose(type)}
+            onClick={() => onPick(() => save(type))}
             className="flex items-center justify-between gap-2"
           >
             <span>{t(LABEL[type])}</span>

@@ -109,7 +109,6 @@ export function GenerateSummaryButton({
 interface SummaryGeneratorButtonGroupProps {
   languageSlot?: ReactNode;
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   availableTemplates: Array<{ id: string, name: string, description: string }>;
   selectedTemplate: string;
@@ -121,7 +120,6 @@ interface SummaryGeneratorButtonGroupProps {
 /** Summary options next to the editor: language, model and template. */
 export function SummaryGeneratorButtonGroup({
   modelConfig,
-  setModelConfig,
   onSaveModelConfig,
   availableTemplates,
   selectedTemplate,
@@ -169,7 +167,6 @@ export function SummaryGeneratorButtonGroup({
               setSettingsDialogOpen(false);
             }}
             modelConfig={modelConfig}
-            setModelConfig={setModelConfig}
             skipInitialFetch={true}
             layout="dialog"
           />

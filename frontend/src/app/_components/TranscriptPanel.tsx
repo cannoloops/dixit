@@ -122,7 +122,7 @@ export function TranscriptPanel({
           <PermissionWarning
             hasMicrophone={hasMicrophone}
             hasSystemAudio={hasSystemAudio}
-            onRecheck={checkPermissions}
+            onRecheck={() => checkPermissions()}
             isRechecking={isChecking}
           />
         </div>

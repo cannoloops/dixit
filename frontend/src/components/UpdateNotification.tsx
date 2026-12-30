@@ -41,7 +41,10 @@ export function showUpdateNotification(updateInfo: UpdateInfo, onUpdateClick?: (
       </button>
     </div>,
     {
-      duration: 10000,
+      // Stays until seen (the window may be hidden); one toast however many checks find it.
+      id: 'update-available',
+      duration: Infinity,
+      closeButton: true,
       position: 'bottom-center',
     }
   );
