@@ -138,6 +138,41 @@ pub async fn recording_note_add<R: Runtime>(app: AppHandle<R>, text: String) -> 
     Ok(notes)
 }
 
+/// Changes (`text` given) or removes the note `id` in the folder's `notes.json`; the instant
+/// of the note stays. Returns all the notes left.
+fn change_in_file(folder: &Path, id: &str, text: Option<&str>) -> Result<Vec<Note>, String> {
+    let mut notes = read_file(folder);
+    let at = notes.iter().position(|n| n.id == id).ok_or_else(|| "Nota non trovata".to_string())?;
+    match text.map(str::trim) {
+        Some("") => return Err("Nota vuota".into()),
+        Some(text) => {
+            notes[at].text = text.to_string();
+            notes[at].updated_at = chrono::Utc::now().to_rfc3339();
+        }
+        None => {
+            notes.remove(at);
+        }
+    }
+    write_file(folder, &notes).map_err(|e| e.to_string())?;
+    Ok(notes)
+}
+
+/// Changes the text of a note of the recording in progress; returns all notes so far.
+#[tauri::command]
+pub async fn recording_note_update<R: Runtime>(app: AppHandle<R>, id: String, text: String) -> Result<Vec<Note>, String> {
+    let notes = change_in_file(&recording_folder().await?, &id, Some(&text))?;
+    let _ = app.emit("recording-notes", &notes);
+    Ok(notes)
+}
+
+/// Removes a note of the recording in progress; returns the notes left.
+#[tauri::command]
+pub async fn recording_note_delete<R: Runtime>(app: AppHandle<R>, id: String) -> Result<Vec<Note>, String> {
+    let notes = change_in_file(&recording_folder().await?, &id, None)?;
+    let _ = app.emit("recording-notes", &notes);
+    Ok(notes)
+}
+
 #[tauri::command]
 pub async fn recording_notes_list() -> Result<Vec<Note>, String> {
     Ok(read_file(&recording_folder().await?))
@@ -199,6 +234,25 @@ mod tests {
             sqlx::query(stmt).execute(&p).await.unwrap();
         }
         p
+    }
+
+    #[test]
+    fn a_note_of_the_recording_in_progress_is_changed_and_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = vec![Note::new("prima", 12_000), Note::new("seconda", 61_000)];
+        write_file(dir.path(), &notes).unwrap();
+
+        let changed = change_in_file(dir.path(), &notes[1].id, Some("  seconda, corretta ")).unwrap();
+        assert_eq!(changed[1].text, "seconda, corretta");
+        assert_eq!((changed[1].offset_ms, &changed[1].created_at), (61_000, &notes[1].created_at), "its instant stays");
+        assert_eq!(read_file(dir.path()), changed);
+        assert_eq!(change_in_file(dir.path(), &notes[1].id, Some("  ")).unwrap_err(), "Nota vuota");
+        assert_eq!(change_in_file(dir.path(), "note-missing", Some("x")).unwrap_err(), "Nota non trovata");
+        assert_eq!(read_file(dir.path()), changed, "a refused change writes nothing");
+
+        let left = change_in_file(dir.path(), &notes[0].id, None).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(read_file(dir.path())[0].text, "seconda, corretta");
     }
 
     #[test]
