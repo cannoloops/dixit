@@ -183,7 +183,7 @@ export function useCopyOperations({
         minute: '2-digit'
       };
       const header = `# ${t('mdSummaryTitle', { title: meetingTitle })}\n\n`;
-      const metadata = `**${t('mdMeetingId')}:** ${meeting.id}\n**${t('mdDate')}:** ${new Date(meeting.created_at).toLocaleDateString(locale, dateFormat)}\n**${t('mdCopiedOn')}:** ${new Date().toLocaleDateString(locale, dateFormat)}\n\n---\n\n`;
+      const metadata = `**${t('mdDate')}:** ${new Date(meeting.created_at).toLocaleDateString(locale, dateFormat)}\n\n---\n\n`;
 
       const fullMarkdown = header + metadata + summaryMarkdown;
       await navigator.clipboard.writeText(fullMarkdown);
