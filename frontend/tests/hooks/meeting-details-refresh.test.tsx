@@ -26,6 +26,8 @@ mock.module('next/navigation', () => ({
 mock.module('../../src/contexts/RecordingStateContext', () => ({ useRecordingState: () => ({ isRecording: false }) }));
 mock.module('../../src/contexts/ConfigContext', () => ({ useConfig: () => ({ isAutoSummary: false }) }));
 const notify = mock(() => {});
+// The hooks subscribe to core events, which need a Tauri window.
+mock.module('@tauri-apps/api/event', () => ({ listen: async () => () => {}, emit: async () => {} }));
 mock.module('sonner', () => ({ toast: { info: notify, error: notify, success: notify, warning: notify } }));
 mock.module('../../src/lib/analytics', () => ({ default: {
   trackPageView() {}, trackBackendConnection() {}, trackSummaryGenerationStarted: async () => {},

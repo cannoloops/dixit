@@ -125,6 +125,6 @@ describe("summary language local fallback", () => {
 
     await expect(
       prefs.saveMeetingSummaryLanguage("meeting-1", "it"),
-    ).rejects.toThrow("Failed to save summary language on this device");
+    ).rejects.toThrow("Impossibile salvare la lingua del riassunto su questo dispositivo");
   });
 });
