@@ -130,7 +130,7 @@ pub async fn apply_saved_speakers(pool: &sqlx::SqlitePool, folder: &Path) {
 // ponytail: a meeting never saved keeps this loop until Dixit quits; the next start does not
 // resume it either (no row: not a meeting of this Dixit), so its folder keeps the audio and the
 // live transcript, ready for an import.
-async fn wait_for_meeting(pool: &sqlx::SqlitePool, folder: &Path) -> String {
+pub(crate) async fn wait_for_meeting(pool: &sqlx::SqlitePool, folder: &Path) -> String {
     loop {
         if let Ok(Some(id)) = TranscriptsRepository::meeting_for_folder(pool, &folder.to_string_lossy()).await {
             return id;

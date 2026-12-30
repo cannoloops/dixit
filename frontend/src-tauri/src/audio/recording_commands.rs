@@ -1149,6 +1149,50 @@ pub async fn stop_recording<R: Runtime>(
     Ok(())
 }
 
+/// Quit asked while recording (menu, Cmd+Q): whether the exit waits for the stop and the save.
+/// Not on a restart (Tauri ignores the hold there), and not twice: after one attempt Dixit quits.
+pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool) -> bool {
+    recording && !save_attempted && code != Some(tauri::RESTART_EXIT_CODE)
+}
+
+pub fn is_recording_now() -> bool {
+    IS_RECORDING.load(Ordering::SeqCst)
+}
+
+/// Before quitting: stops the recording as the tray does (audio merged, files closed, the
+/// frontend told to save the meeting) and waits, within limits, for the meeting's row. The
+/// post-call work (final pass, speakers, summary) resumes at the next launch.
+pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
+    use tokio::time::{sleep, timeout, Duration};
+    crate::autopilot::notify(
+        app,
+        crate::i18n::tr("Dixit salva la registrazione", "Dixit is saving the recording"),
+        crate::i18n::tr("Poi si chiude da solo.", "It will quit on its own right after."),
+    );
+    let folder = get_meeting_folder_path().await.ok().flatten();
+    match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
+        Ok(()) => {
+            let _ = app.emit("recording-stop-complete", true);
+        }
+        // Another stop owns the tail: it tells the frontend itself.
+        Err(e) => warn!("Stop before exit: {e}"),
+    }
+    for _ in 0..600 {
+        if !is_recording_now() {
+            break;
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
+    let pool = state.db_manager.pool().clone();
+    if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
+        .await
+        .is_err()
+    {
+        warn!("Quitting before the meeting of {folder} was saved to the database");
+    }
+}
+
 /// Check if recording is active
 pub async fn is_recording() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
@@ -1751,6 +1795,15 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exit_waits_for_a_recording_once() {
+        assert!(should_hold_exit(None, true, false), "Cmd+Q while recording");
+        assert!(should_hold_exit(Some(0), true, false), "Quit from the menu while recording");
+        assert!(!should_hold_exit(Some(0), false, false), "nothing to save");
+        assert!(!should_hold_exit(Some(0), true, true), "the save was tried: quit anyway");
+        assert!(!should_hold_exit(Some(tauri::RESTART_EXIT_CODE), true, false), "restart cannot be held");
+    }
 
     #[test]
     fn only_one_stop_owns_the_tail() {
