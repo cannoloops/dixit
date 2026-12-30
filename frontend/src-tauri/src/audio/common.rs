@@ -41,6 +41,44 @@ pub(crate) async fn acquire_batch_job_unless(cancelled: impl Fn() -> bool) -> Op
     }
 }
 
+/// The progress lines of import and retranscription, written in English where they are emitted
+/// (decoder included), in the interface's language.
+pub(crate) fn progress_text(english: &str) -> String {
+    progress_text_in(crate::i18n::it(), english)
+}
+
+fn progress_text_in(italian: bool, english: &str) -> String {
+    // ponytail: phrase table applied in order; a message not listed stays in English.
+    const PHRASES: &[(&str, &str)] = &[
+        ("Creating meeting folder...", "Creazione della cartella…"),
+        ("Copying audio file...", "Copia del file audio…"),
+        ("Decoding audio file...", "Lettura del file audio…"),
+        ("Decoding audio: ", "Lettura dell'audio: "),
+        ("Decoding complete", "Lettura completata"),
+        ("Converting audio format...", "Conversione dell'audio…"),
+        ("Resampling audio: ", "Conversione dell'audio: "),
+        ("Detecting speech segments...", "Ricerca del parlato…"),
+        (" found)", " trovati)"),
+        ("Loading transcription engine...", "Caricamento del modello…"),
+        ("Transcribing segment ", "Trascrizione del segmento "),
+        (" of ", " di "),
+        ("Saving transcripts...", "Salvataggio della trascrizione…"),
+        ("Creating meeting...", "Creazione della riunione…"),
+        ("Writing transcript files...", "Scrittura dei file…"),
+        ("Retranscription complete", "Ritrascrizione completata"),
+        ("Import complete", "Importazione completata"),
+    ];
+    if !italian {
+        return english.to_string();
+    }
+    PHRASES.iter().fold(english.to_string(), |text, (en, it)| text.replace(en, it))
+}
+
+/// What a job waiting for the engine shows.
+pub(crate) fn queued_text() -> &'static str {
+    crate::i18n::tr("In coda: un'altra trascrizione è in corso", "Queued: another transcription is running")
+}
+
 /// A batch job holds the engine right now: nobody else unloads its model.
 pub(crate) fn batch_job_running() -> bool {
     BATCH_JOB_LOCK.try_lock().is_err()
@@ -258,6 +296,14 @@ mod tests {
         assert!(!second.is_finished(), "the second job waits instead of failing");
         drop(first);
         second.await.unwrap(); // other tests queue on the same lock: "free again" cannot be asserted
+    }
+
+    #[test]
+    fn progress_lines_follow_the_interface_language() {
+        assert_eq!(progress_text_in(true, "Transcribing segment 3 of 120 (4.2s)..."), "Trascrizione del segmento 3 di 120 (4.2s)...");
+        assert_eq!(progress_text_in(true, "Detecting speech segments... 40% (12 found)"), "Ricerca del parlato… 40% (12 trovati)");
+        assert_eq!(progress_text_in(true, "Decoding audio: 55%"), "Lettura dell'audio: 55%");
+        assert_eq!(progress_text_in(false, "Import complete"), "Import complete");
     }
 
     #[tokio::test]

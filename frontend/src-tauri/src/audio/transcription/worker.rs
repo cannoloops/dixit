@@ -48,6 +48,18 @@ pub struct TranscriptUpdate {
 // have been moved to recording_commands.rs where they have access to RECORDING_MANAGER
 
 /// Optimized parallel transcription task ensuring ZERO chunk loss
+/// Tasks that end with the task holding this, even when that one is aborted (a `JoinHandle`
+/// dropped detaches its task instead).
+struct StopWith(Vec<tokio::task::AbortHandle>);
+
+impl Drop for StopWith {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
 pub fn start_transcription_task<R: Runtime>(
     app: AppHandle<R>,
     transcription_receiver: tokio::sync::mpsc::UnboundedReceiver<AudioChunk>,
@@ -317,6 +329,11 @@ pub fn start_transcription_task<R: Runtime>(
 
             worker_handles.push(worker_handle);
         }
+        // The stop gives up on this task when the queue is too long (`wait_for_live_queue`):
+        // its workers must go with it, or they emit the old queue into the next recording.
+        let _stop_with_me = StopWith(
+            worker_handles.iter().map(|h| h.abort_handle()).chain(partials.as_ref().map(|p| p.abort_handle())).collect(),
+        );
 
         // Main dispatcher: receive chunks and distribute to workers
         let mut receiver = transcription_receiver;
@@ -633,5 +650,27 @@ async fn emit_partials<R: Runtime>(app: AppHandle<R>, engine: Arc<crate::parakee
             Ok(_) => {}
             Err(e) => debug!("Partial transcription failed: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_workers_of_an_aborted_task_stop_with_it() {
+        let (alive_tx, mut alive_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let parent = tokio::spawn(async move {
+            let worker = tokio::spawn(async move {
+                let _alive = alive_tx; // dropped when the worker ends
+                std::future::pending::<()>().await
+            });
+            let _stop_with_me = StopWith(vec![worker.abort_handle()]);
+            std::future::pending::<()>().await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        parent.abort();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), alive_rx.recv()).await;
+        assert_eq!(ended, Ok(None), "the worker went with its task");
     }
 }

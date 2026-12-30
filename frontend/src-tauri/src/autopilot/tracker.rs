@@ -97,6 +97,8 @@ impl CallTracker {
     /// suppression that belonged to the previous call, so the new one is recorded on its own.
     pub fn new_call(&mut self) -> Option<Action> {
         self.suppressed = false;
+        self.failed_starts = 0;
+        self.retry_at = None;
         let stop = self.session.take().map(|_| Action::Stop);
         self.expecting_stop |= stop.is_some();
         stop
@@ -116,12 +118,22 @@ impl CallTracker {
         self.suppressed = true;
     }
 
+    /// «Annulla» between a failed start and its retry: the user said no, no more starts until
+    /// this call ends. Nothing to do when no start has failed.
+    pub fn cancel_retries(&mut self) {
+        if self.failed_starts > 0 {
+            self.suppressed = true;
+            self.retry_at = None;
+        }
+    }
+
     /// The start asked by `Action::Start` failed. False: it will be asked again in `START_RETRY`.
     /// True: that was the last attempt, no more starts until this call ends (and the user is told).
-    pub fn start_failed(&mut self, now: Instant) -> bool {
+    /// `may_work_later` false (a missing model, a refused permission): no retry at all.
+    pub fn start_failed(&mut self, now: Instant, may_work_later: bool) -> bool {
         self.session = None;
         self.failed_starts += 1;
-        if self.failed_starts >= START_ATTEMPTS {
+        if !may_work_later || self.failed_starts >= START_ATTEMPTS {
             self.suppressed = true;
             return true;
         }
@@ -216,27 +228,54 @@ mod tests {
     }
 
     #[test]
-    fn a_manual_recording_is_adopted_only_by_a_call_holding_the_mic() {
-        assert_eq!(adoptable(&MIC_TEAMS), Some(Platform::Teams));
-        assert_eq!(adoptable(&WINDOW_TEAMS), None);
-        assert_eq!(adoptable(&NOTHING), None);
-    }
-
-    #[test]
     fn a_failed_start_is_retried_twice_before_giving_up_the_call() {
         let (mut tr, t0) = (tracker(), Instant::now());
         let at = |s: u64| t0 + Duration::from_secs(s);
         assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
-        assert!(!tr.start_failed(at(5)), "first failure: try again");
+        assert!(!tr.start_failed(at(5), true), "first failure: try again");
         assert_eq!(run(&mut tr, t0, 6, 16, &MIC_TEAMS, false), vec![(15, Action::Start(Platform::Teams))]);
-        assert!(!tr.start_failed(at(15)));
+        assert!(!tr.start_failed(at(15), true));
         assert_eq!(run(&mut tr, t0, 16, 26, &MIC_TEAMS, false), vec![(25, Action::Start(Platform::Teams))]);
-        assert!(tr.start_failed(at(25)), "third failure: give up and tell the user");
+        assert!(tr.start_failed(at(25), true), "third failure: give up and tell the user");
         assert!(run(&mut tr, t0, 26, 600, &MIC_TEAMS, false).is_empty(), "no more starts in this call");
         // The next call gets its own three attempts.
         assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
         assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
-        assert!(!tr.start_failed(at(655)));
+        assert!(!tr.start_failed(at(655), true));
+    }
+
+    #[test]
+    fn the_call_after_a_given_up_one_gets_its_own_attempts() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        assert!(!tr.start_failed(at(5), true));
+        run(&mut tr, t0, 6, 16, &MIC_TEAMS, false);
+        assert!(!tr.start_failed(at(15), true));
+        // The window title changes: another call, with the mic held all along.
+        assert_eq!(tr.new_call(), None);
+        assert_eq!(run(&mut tr, t0, 16, 18, &MIC_TEAMS, false), vec![(16, Action::Start(Platform::Teams))], "no wait left from the old call");
+        assert!(!tr.start_failed(at(16), true), "and a first failure is a first failure");
+    }
+
+    #[test]
+    fn annulla_after_a_failed_start_stops_the_retries() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        tr.cancel_retries(); // nothing failed: the next call still starts
+        assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
+        assert!(!tr.start_failed(t0 + Duration::from_secs(5), true));
+        tr.cancel_retries();
+        assert!(run(&mut tr, t0, 6, 600, &MIC_TEAMS, false).is_empty(), "no retry in this call");
+        run(&mut tr, t0, 600, 650, &NOTHING, false);
+        assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
+    }
+
+    #[test]
+    fn a_start_that_cannot_work_later_is_not_retried() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        assert!(tr.start_failed(t0 + Duration::from_secs(5), false), "told once, at the first failure");
+        assert!(run(&mut tr, t0, 6, 600, &MIC_TEAMS, false).is_empty());
     }
 
     #[test]
@@ -244,12 +283,12 @@ mod tests {
         let (mut tr, t0) = (tracker(), Instant::now());
         let at = |s: u64| t0 + Duration::from_secs(s);
         run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
-        assert!(!tr.start_failed(at(5)));
+        assert!(!tr.start_failed(at(5), true));
         assert_eq!(run(&mut tr, t0, 6, 16, &MIC_TEAMS, false), vec![(15, Action::Start(Platform::Teams))]);
         assert!(run(&mut tr, t0, 16, 20, &MIC_TEAMS, true).is_empty()); // recording: it worked
         assert!(tr.is_auto_session());
-        assert!(!tr.start_failed(at(20)), "a later failure starts from one again");
-        assert!(!tr.start_failed(at(21)));
+        assert!(!tr.start_failed(at(20), true), "a later failure starts from one again");
+        assert!(!tr.start_failed(at(21), true));
     }
 
     #[test]

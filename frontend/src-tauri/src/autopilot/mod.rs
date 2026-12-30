@@ -28,8 +28,12 @@ static SESSION: Lazy<Mutex<Option<Session>>> = Lazy::new(|| Mutex::new(None));
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 /// Folder of a recording the user cancelled: post-processing must skip it.
 static CANCELLED_FOLDER: Lazy<Mutex<Option<PathBuf>>> = Lazy::new(|| Mutex::new(None));
+/// The stop that is running was asked by «Annulla».
+static CANCELLING: AtomicBool = AtomicBool::new(false);
 /// "Annulla" pressed while the auto-start was still bringing the recording up.
 static PENDING_CANCEL: AtomicBool = AtomicBool::new(false);
+/// «Annulla» pressed with nothing running: the loop tells the tracker to stop retrying a failed start.
+static CANCEL_RETRIES: AtomicBool = AtomicBool::new(false);
 /// Platform of a call the user started recording by hand; the loop takes it over on its next tick.
 static ADOPTED: Lazy<Mutex<Option<Platform>>> = Lazy::new(|| Mutex::new(None));
 
@@ -59,13 +63,19 @@ pub(crate) fn notify<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
     }
 }
 
-/// Meeting name for an auto-started recording: the call's title, or "<Platform> <date time>";
-/// bounded because it becomes a folder name.
+/// Meeting name for an auto-started recording: the call's title, or «Riunione <Platform>» (no
+/// date: the folder name already opens with it); bounded because it becomes a folder name.
 pub fn session_title(raw: Option<String>, platform: Platform) -> String {
     let title = raw
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| format!("{} {}", platform.label(), chrono::Local::now().format("%d-%m-%Y %H.%M")));
+        .unwrap_or_else(|| {
+            if crate::i18n::it() {
+                format!("Riunione {}", platform.label())
+            } else {
+                format!("{} meeting", platform.label())
+            }
+        });
     title.chars().take(MAX_TITLE_CHARS).collect()
 }
 
@@ -155,6 +165,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                 }
             }
 
+            if CANCEL_RETRIES.swap(false, Ordering::SeqCst) {
+                tracker.cancel_retries();
+            }
             match tracker.observe(Instant::now(), &obs, recording) {
                 // A manual start is adopting this call right now: it becomes the session.
                 Some(Action::Start(_)) if current_session().is_some() => seen_recording = false,
@@ -176,12 +189,13 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                         Ok(true) => seen_recording = true,
                         Err(e) => {
                             log::error!("Autopilot: recording did not start: {e}");
-                            // A couple of spaced retries (a device still connecting), then the
-                            // call is given up and the user told: not every 2 s for the whole call.
+                            // A device still connecting gets a couple of spaced retries; then, or
+                            // at once for an error that would repeat, the call is given up and
+                            // the user told: not every 2 s for the whole call.
                             if PENDING_CANCEL.swap(false, Ordering::SeqCst) {
                                 // «Annulla» pressed during this start: no retry, the user said no.
                                 tracker.manual_stop();
-                            } else if tracker.start_failed(Instant::now()) {
+                            } else if tracker.start_failed(Instant::now(), crate::audio::recording_commands::start_may_work_later(&e)) {
                                 notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
                             }
                         }
@@ -337,6 +351,25 @@ pub(crate) fn cancel_in_background<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// «Annulla» while a stop is already closing the recording. `None`: no stop is running, cancel
+/// as usual. `Some(false)`: that stop is an earlier «Annulla», nothing to do or say.
+/// `Some(true)`: it is an ordinary stop, the recording is being saved and the user must know.
+fn during_a_stop(stopping: bool, cancelling: bool) -> Option<bool> {
+    stopping.then_some(!cancelling)
+}
+
+/// The banner is already closed (it goes at the click, the stop takes seconds): say it.
+fn not_cancelled<R: Runtime>(app: &AppHandle<R>) {
+    notify(
+        app,
+        crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
+        crate::i18n::tr(
+            "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
+            "It was already being saved: you will find it among the meetings and can delete it there.",
+        ),
+    );
+}
+
 async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     use crate::audio::recording_commands as rc;
     banner::close(app);
@@ -349,24 +382,39 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             // The auto-start is still bringing the recorder up: the loop cancels right after.
             log::info!("Cancel requested during auto-start; will cancel once recording is up");
             PENDING_CANCEL.store(true, Ordering::SeqCst);
+        } else {
+            // Neither a session nor a recording: a start has just failed and is about to be retried.
+            CANCEL_RETRIES.store(true, Ordering::SeqCst);
         }
         return Ok(());
     }
+    match during_a_stop(rc::is_stopping(), CANCELLING.load(Ordering::SeqCst)) {
+        // A second «Annulla» (banner, then the tray): the first is throwing the recording away.
+        // `CANCELLED_FOLDER` stays: it is what keeps the post-call work off that folder.
+        Some(false) => return Ok(()),
+        Some(true) => {
+            not_cancelled(app);
+            return Ok(());
+        }
+        None => {}
+    }
     let folder = rc::get_meeting_folder_path().await?.map(PathBuf::from);
-    *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
     log::info!("Cancelling recording, folder {:?}", folder);
-    if let Err(e) = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await {
-        // Not stopped by this call (another stop is saving it): it is not a cancelled recording.
-        // The banner is already closed (it goes at the click, the stop takes seconds): say it.
+    // Two «Annulla» can both get here before either stop has taken the recording: the one
+    // that loses leaves everything to the winner.
+    if CANCELLING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
+    let stopped = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await;
+    CANCELLING.store(false, Ordering::SeqCst);
+    if let Err(e) = stopped {
+        // Not stopped by this call: it is not a cancelled recording. A stop that got stuck has
+        // already told the user so itself.
         *CANCELLED_FOLDER.lock().unwrap() = None;
-        notify(
-            app,
-            crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
-            crate::i18n::tr(
-                "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
-                "It was already being saved: you will find it among the meetings and can delete it there.",
-            ),
-        );
+        if e == rc::STOP_ALREADY_RUNNING {
+            not_cancelled(app);
+        }
         return Err(e);
     }
     end_session();
@@ -433,7 +481,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn annulla_during_a_stop_is_silent_only_when_that_stop_is_an_annulla() {
+        // The decision only: that the second «Annulla» leaves `CANCELLED_FOLDER` alone is in
+        // `cancel` itself (it returns before touching it) and has no test, it needs a recording.
+        assert_eq!(during_a_stop(false, false), None, "no stop running: cancel as usual");
+        assert_eq!(during_a_stop(true, true), Some(false), "the first «Annulla» is at work: silence");
+        assert_eq!(during_a_stop(true, false), Some(true), "an ordinary stop is saving it: say so");
+    }
+
+    #[test]
     fn the_start_that_loses_neither_replaces_nor_ends_the_session_of_the_winner() {
+        let _flags = crate::audio::recording_commands::tests::FLAGS.blocking_lock();
         let session = |id| Session { id, platform: Platform::Teams, title: "Call".into(), started: Instant::now() };
         end_session();
         assert!(register_session(session(1)), "the automatic start");
@@ -450,7 +508,8 @@ mod tests {
         let t = session_title(Some(long), Platform::Teams);
         assert_eq!(t.chars().count(), 100);
         assert_eq!(session_title(Some("  Sprint review ".into()), Platform::Teams), "Sprint review");
-        assert!(session_title(None, Platform::Meet).starts_with("Meet "));
-        assert!(session_title(Some("   ".into()), Platform::Zoom).starts_with("Zoom "));
+        let fallback = session_title(None, Platform::Meet);
+        assert!(fallback == "Riunione Meet" || fallback == "Meet meeting", "{fallback}");
+        assert!(!session_title(Some("   ".into()), Platform::Zoom).chars().any(|c| c.is_ascii_digit()), "no date twice in the folder name");
     }
 }

@@ -42,10 +42,22 @@ impl Voices {
     /// An unreadable file is set aside as `voices.json.corrupt` instead of being overwritten by
     /// the next save: it holds the voices named in every meeting so far.
     pub fn load(path: &Path) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::error!("{} is unreadable ({e}): kept aside as .corrupt, the voice memory restarts empty", path.display());
-            let _ = std::fs::rename(path, path.with_extension("json.corrupt"));
+        // Bytes, not text: a file that is not UTF-8 is as corrupt as one that is not JSON.
+        let parsed = match std::fs::read(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            Err(e) => Err(e.to_string()),
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        };
+        parsed.unwrap_or_else(|e| {
+            // An earlier `.corrupt` is not overwritten: it may be the only good copy left.
+            let aside = (1..)
+                .map(|n| path.with_extension(if n == 1 { "json.corrupt".to_string() } else { format!("json.corrupt.{n}") }))
+                .find(|p| !p.exists())
+                .unwrap();
+            log::error!("{} is unreadable ({e}): kept aside as {}, the voice memory restarts empty", path.display(), aside.display());
+            if let Err(e) = std::fs::rename(path, &aside) {
+                log::error!("{} not set aside: {e}", path.display());
+            }
             Self::default()
         })
     }
@@ -190,5 +202,12 @@ mod tests {
         let aside = std::fs::read_to_string(path.with_extension("json.corrupt")).unwrap();
         assert!(aside.starts_with(r#"{"Rossi Mario""#));
         assert!(!dir.path().join("missing.json.corrupt").exists() && !dir.path().join("missing.corrupt").exists());
+
+        // Not UTF-8 is damaged too, and a second damaged file does not replace the first aside.
+        std::fs::write(&path, [0xff, 0xfe, b'{']).unwrap();
+        assert!(Voices::load(&path).0.is_empty());
+        assert!(!path.exists(), "set aside, so the next save does not write over it");
+        assert!(std::fs::read_to_string(path.with_extension("json.corrupt")).unwrap().starts_with(r#"{"Rossi Mario""#));
+        assert_eq!(std::fs::read(path.with_extension("json.corrupt.2")).unwrap(), [0xff, 0xfe, b'{']);
     }
 }

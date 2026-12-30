@@ -118,7 +118,7 @@ impl NativeState {
 pub async fn teams_request_native_transcription() -> Result<(), String> {
     let session = crate::autopilot::current_session()
         .filter(|s| s.platform == crate::autopilot::tracker::Platform::Teams)
-        .ok_or("Nessuna call Teams in registrazione")?;
+        .ok_or(crate::i18n::tr("Nessuna call Teams in registrazione", "No Teams call is being recorded"))?;
     log::info!("Teams native transcription requested by the user");
     NATIVE.lock().unwrap().request(session.id);
     Ok(())
@@ -222,8 +222,12 @@ pub(crate) fn collect_captions(
     let mut last_write = Instant::now();
     while alive() {
         std::thread::sleep(Duration::from_secs(1));
+        // Paused: nothing is recorded, and what is said would all land on the pause's instant.
+        if crate::audio::recording_commands::is_paused_now() {
+            continue;
+        }
         let visible = read();
-        LIVE.lock().unwrap().ingest(rec_start.elapsed().as_secs_f64(), &visible);
+        LIVE.lock().unwrap().ingest(crate::audio::recording_commands::position_since(rec_start), &visible);
         if last_write.elapsed() > Duration::from_secs(10) {
             write_json(&folder.join(CAPTIONS_FILE), &LIVE.lock().unwrap().turns());
             last_write = Instant::now();
@@ -284,7 +288,7 @@ fn start_native_transcription<R: Runtime>(
     NATIVE.lock().unwrap().started_by(session);
     match ax::start_native_transcription(pid) {
         Ok(ax::NativeStart::Started) => {
-            let offset = rec_start.elapsed().as_secs_f64();
+            let offset = crate::audio::recording_commands::position_since(rec_start);
             write_json(&folder.join(SESSION_FILE), &serde_json::json!({ "native_transcription_offset": offset }));
             use crate::i18n::tr;
             crate::autopilot::notify(
