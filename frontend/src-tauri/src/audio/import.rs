@@ -251,6 +251,22 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
     Ok(duration_seconds)
 }
 
+/// The folder of an import that has not become a meeting yet: removed if the import ends there
+/// (a failure, a cancel, a panic), so no folder is left that no meeting points to.
+struct UnfinishedImport(Option<PathBuf>);
+
+impl Drop for UnfinishedImport {
+    fn drop(&mut self) {
+        if let Some(folder) = self.0.take() {
+            if let Err(e) = std::fs::remove_dir_all(&folder) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warn!("Folder of the unfinished import {} not removed: {e}", folder.display());
+                }
+            }
+        }
+    }
+}
+
 /// Start import of an audio file
 pub async fn start_import<R: Runtime>(
     app: AppHandle<R>,
@@ -350,6 +366,8 @@ async fn run_import<R: Runtime>(
     // Create meeting folder
     let base_folder = get_default_recordings_folder();
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
+    // Until the meeting exists in the database the folder is only a copy of the source file.
+    let mut unfinished = UnfinishedImport(Some(meeting_folder.clone()));
 
     // Copy audio file to meeting folder
     emit_progress(&app, "copying", 10, "Copying audio file...");
@@ -653,6 +671,7 @@ async fn run_import<R: Runtime>(
         meeting_folder.to_string_lossy().to_string(),
     )
     .await?;
+    unfinished.0 = None;
 
     // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
@@ -991,10 +1010,21 @@ pub async fn start_import_audio_command<R: Runtime>(
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {
-        let result = start_import(app, source_path, title, language, model, provider).await;
-
-        if let Err(e) = result {
-            error!("Import failed: {}", e);
+        let started = chrono::Utc::now();
+        match start_import(app.clone(), source_path, title, language, model, provider).await {
+            // The automatic summary, as after a recording and after `transcribe_file` (MCP).
+            Ok(imported) => {
+                let pool = app.state::<AppState>().db_manager.pool().clone();
+                if let Ok(Some(folder)) =
+                    crate::database::repositories::transcript::TranscriptsRepository::folder_for_meeting(&pool, &imported.meeting_id).await
+                {
+                    let folder = PathBuf::from(folder);
+                    let _pending = crate::summary::auto::Pending::start(&folder);
+                    let _in_use = crate::meeting_folder::InUse::start(&folder);
+                    crate::summary::auto::after_final_transcript(&app, &folder, started).await;
+                }
+            }
+            Err(e) => error!("Import failed: {}", e),
         }
     });
 
@@ -1047,6 +1077,23 @@ mod tests {
         assert_eq!(segments[0].text, "Hello world");
         assert_eq!(segments[0].audio_start_time, Some(0.0));
         assert_eq!(segments[0].audio_end_time, Some(1.5));
+    }
+
+    #[test]
+    fn an_import_that_does_not_become_a_meeting_leaves_no_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let failed = root.path().join("2026-12-30 10.00 Failed");
+        let done = root.path().join("2026-12-30 10.05 Done");
+        for folder in [&failed, &done] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("audio.mp3"), b"copy").unwrap();
+        }
+        drop(UnfinishedImport(Some(failed.clone()))); // an early return with `?`
+        let mut import = UnfinishedImport(Some(done.clone()));
+        import.0 = None; // the meeting is in the database
+        drop(import);
+        assert!(!failed.exists());
+        assert!(done.join("audio.mp3").exists());
     }
 
     #[test]
