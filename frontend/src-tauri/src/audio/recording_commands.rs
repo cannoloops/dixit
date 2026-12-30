@@ -230,7 +230,25 @@ fn map_recording_start_error<R: Runtime>(
             }
             TRANSCRIPTION_RUNTIME_START_ERROR_CODE.to_string()
         }
-        RecordingStartError::Other(error) => format!("Failed to start recording: {error}"),
+        RecordingStartError::Other(error) => format!("{START_FAILED}: {error}"),
+    }
+}
+
+const START_FAILED: &str = "Failed to start recording";
+
+/// The start failed on the audio devices (one still connecting, a stream that did not open): a
+/// later attempt can work. A missing model or a refused permission fail the same way every time.
+pub(crate) fn start_may_work_later(error: &str) -> bool {
+    error.starts_with(START_FAILED)
+}
+
+/// The folder a start made before failing: nothing was recorded in it. Folder names are unique
+/// (`create_unique_dir`), so it is never the folder of an earlier meeting.
+fn discard_failed_start(folder: Option<std::path::PathBuf>) {
+    if let Some(folder) = folder {
+        if let Err(e) = std::fs::remove_dir_all(&folder) {
+            warn!("Folder of the failed start {} not removed: {e}", folder.display());
+        }
     }
 }
 
@@ -513,10 +531,11 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
-    let transcription_receiver = manager
-        .start_recording(microphone_device, system_device, auto_save)
-        .await
-        .map_err(|error| map_recording_start_error(&app, error))?;
+    let started = manager.start_recording(microphone_device, system_device, auto_save).await;
+    if started.is_err() {
+        discard_failed_start(manager.get_meeting_folder());
+    }
+    let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -659,10 +678,11 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
-    let transcription_receiver = manager
-        .start_recording(mic_device, system_device, auto_save)
-        .await
-        .map_err(|error| map_recording_start_error(&app, error))?;
+    let started = manager.start_recording(mic_device, system_device, auto_save).await;
+    if started.is_err() {
+        discard_failed_start(manager.get_meeting_folder());
+    }
+    let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -1923,6 +1943,23 @@ mod tests {
         assert!(!should_hold_exit(Some(0), false, false), "nothing to save");
         assert!(!should_hold_exit(Some(0), true, true), "the save was tried: quit anyway");
         assert!(!should_hold_exit(Some(tauri::RESTART_EXIT_CODE), true, false), "restart cannot be held");
+    }
+
+    #[test]
+    fn a_start_that_fails_leaves_no_folder_and_only_device_errors_are_worth_a_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("2026-12-30 10.00 Riunione Teams");
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        std::fs::write(folder.join("mic16k.wav"), b"").unwrap();
+        discard_failed_start(Some(folder.clone()));
+        assert!(!folder.exists());
+        discard_failed_start(None);
+
+        let device = format!("{START_FAILED}: no input device");
+        assert!(start_may_work_later(&device));
+        assert!(!start_may_work_later("Microphone access required: denied"));
+        assert!(!start_may_work_later(TRANSCRIPTION_RUNTIME_START_ERROR_CODE));
+        assert!(!start_may_work_later("Recording already in progress"));
     }
 
     #[tokio::test]

@@ -184,12 +184,13 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                         Ok(true) => seen_recording = true,
                         Err(e) => {
                             log::error!("Autopilot: recording did not start: {e}");
-                            // A couple of spaced retries (a device still connecting), then the
-                            // call is given up and the user told: not every 2 s for the whole call.
+                            // A device still connecting gets a couple of spaced retries; then, or
+                            // at once for an error that would repeat, the call is given up and
+                            // the user told: not every 2 s for the whole call.
                             if PENDING_CANCEL.swap(false, Ordering::SeqCst) {
                                 // «Annulla» pressed during this start: no retry, the user said no.
                                 tracker.manual_stop();
-                            } else if tracker.start_failed(Instant::now()) {
+                            } else if tracker.start_failed(Instant::now(), crate::audio::recording_commands::start_may_work_later(&e)) {
                                 notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
                             }
                         }
