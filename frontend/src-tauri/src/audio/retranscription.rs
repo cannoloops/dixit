@@ -116,6 +116,8 @@ pub async fn start_retranscription<R: Runtime>(
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
     let _in_use = crate::meeting_folder::InUse::start(std::path::Path::new(&meeting_folder_path));
+    // Notes and renames don't start a speaker attribution on the transcript being replaced.
+    let _busy = crate::speakers::Busy::start(std::path::Path::new(&meeting_folder_path));
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);

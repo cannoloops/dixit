@@ -36,6 +36,50 @@ fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
 /// attribution of the call that just ended).
 static VOICES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Meetings whose transcript is being replaced or attributed by the post-call chain (final pass,
+/// speakers, summary) or by a manual retranscription.
+static BUSY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// Marks a meeting as busy until dropped. Nested marks of the same folder are fine: only the
+/// outermost one clears it.
+pub(crate) struct Busy(Option<PathBuf>);
+
+impl Busy {
+    pub(crate) fn start(folder: &Path) -> Self {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if busy.iter().any(|f| f == folder) {
+            return Busy(None);
+        }
+        busy.push(folder.to_path_buf());
+        Busy(Some(folder.to_path_buf()))
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        if let Some(folder) = &self.0 {
+            BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f != folder);
+        }
+    }
+}
+
+fn is_busy(folder: &Path) -> bool {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|f| f == folder)
+}
+
+/// `process_meeting` for whoever is not the post-call chain (a note edited, a speaker renamed, a
+/// Teams transcript linked). While the meeting is busy it does nothing: an attribution on the
+/// transcript about to be replaced would save a diarization of the wrong segments and delete the
+/// speaker tracks. The chain ends with its own attribution, which picks up notes, renames and
+/// linked transcripts from the folder.
+pub async fn process_meeting_when_idle<R: Runtime>(app: AppHandle<R>, folder: PathBuf, notify: bool) -> anyhow::Result<()> {
+    if is_busy(&folder) {
+        log::info!("Attribution of {} left to the work in progress on it", folder.display());
+        return Ok(());
+    }
+    process_meeting(app, folder, notify).await
+}
+
 /// Attributes speakers for a finished meeting and updates transcripts.json, the DB and the .md.
 /// Safe to rerun (renames, imported Teams transcript).
 pub async fn process_meeting<R: Runtime>(app: AppHandle<R>, folder: PathBuf, notify: bool) -> anyhow::Result<()> {
@@ -153,7 +197,9 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
         let stopped_at = chrono::Utc::now();
         let pending = crate::summary::auto::Pending::start(&folder);
         let in_use = crate::meeting_folder::InUse::start(&folder);
+        let busy = Busy::start(&folder);
         tauri::async_runtime::spawn(async move {
+            let _busy = busy; // notes and renames don't start their own attribution meanwhile
             let _pending = pending; // the view shows "automatic summary on its way" until this ends
             let _in_use = in_use; // deleting the meeting meanwhile leaves the folder where it is
             // Taken now: the next recording sets it again.
@@ -239,10 +285,11 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
             .map(|folder| {
                 let pending = crate::summary::auto::Pending::start(&folder);
                 let in_use = crate::meeting_folder::InUse::start(&folder);
-                (folder, pending, in_use)
+                let busy = Busy::start(&folder);
+                (folder, pending, in_use, busy)
             })
             .collect();
-        for (folder, _pending, _in_use) in queue {
+        for (folder, _pending, _in_use, _busy) in queue {
             log::info!("Resuming the post-call work of {}", folder.display());
             let resumed_at = chrono::Utc::now();
             let mut final_ok = true;
@@ -304,7 +351,7 @@ pub async fn speakers_rename<R: Runtime>(app: AppHandle<R>, meeting_id: String, 
     if folder.join("transcripts.json").exists() {
         // The view already shows the new name from the DB; `speakers-updated` follows the rerun.
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = process_meeting(app, folder, false).await {
+            if let Err(e) = process_meeting_when_idle(app, folder, false).await {
                 log::error!("Speaker rerun after rename failed: {e:#}");
             }
         });
@@ -319,7 +366,7 @@ pub async fn speakers_reprocess<R: Runtime>(app: AppHandle<R>, meeting_id: Strin
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Riunione senza cartella")?;
-    process_meeting(app, PathBuf::from(folder), false).await.map_err(|e| e.to_string())
+    process_meeting_when_idle(app, PathBuf::from(folder), false).await.map_err(|e| e.to_string())
 }
 
 /// Downloads the speaker model (onboarding), returns its path.
@@ -372,6 +419,21 @@ mod tests {
             sqlx::query("INSERT INTO meetings VALUES ('m1', '/rec/late')").execute(&frontend).await.unwrap();
         });
         assert_eq!(wait_for_meeting(&pool, Path::new("/rec/late")).await, "m1");
+    }
+
+    #[test]
+    fn busy_meeting_is_released_by_the_outermost_mark_only() {
+        let folder = Path::new("/rec/2026-12-30 10.00 Busy test");
+        assert!(!is_busy(folder));
+        let chain = Busy::start(folder);
+        {
+            let _final_pass = Busy::start(folder); // the final pass marks it again
+            assert!(is_busy(folder));
+        }
+        assert!(is_busy(folder), "still busy: speakers and summary are to come");
+        assert!(!is_busy(Path::new("/rec/another meeting")));
+        drop(chain);
+        assert!(!is_busy(folder));
     }
 
     #[test]

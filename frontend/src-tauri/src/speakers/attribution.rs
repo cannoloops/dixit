@@ -194,6 +194,28 @@ fn native_turns(folder: &Path, segs: &[Segment], have_captions: bool) -> Vec<Tur
 /// Blocking: attributes every segment of the meeting in `folder` and writes the results.
 /// Builds `diarization.json` from the tracks once (then deletes them); reruns reuse it.
 /// Remote clusters the `memory` recognizes are named after the known voice.
+/// Source and voice of each transcript segment, taken from the saved diarization by time: the
+/// saved segment that overlaps it most. Sequence numbers don't survive a retranscription (the
+/// final pass and "Ritrascrivi" cut the audio differently and number from 0), time does.
+fn match_saved(segs: &[Segment], saved: &[SegmentInfo]) -> Vec<SegmentInfo> {
+    segs.iter()
+        .map(|s| {
+            let overlap = |i: &SegmentInfo| i.end.min(s.end) - i.start.max(s.start);
+            let best = saved
+                .iter()
+                .filter(|i| overlap(i) > 0.0 || (i.start <= s.start && s.start <= i.end))
+                .max_by(|a, b| overlap(a).total_cmp(&overlap(b)));
+            SegmentInfo {
+                seq: s.seq,
+                start: s.start,
+                end: s.end,
+                source: best.map_or(Source::Others, |i| i.source),
+                cluster: best.and_then(|i| i.cluster),
+            }
+        })
+        .collect()
+}
+
 pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>, memory: &Voices) -> Result<Outcome> {
     let transcripts_path = folder.join("transcripts.json");
     let mut transcripts = read_json(&transcripts_path).context("transcripts.json missing or invalid")?;
@@ -217,11 +239,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
         diarization.as_ref().and_then(|v| serde_json::from_value(v["voices"].clone()).ok()).unwrap_or_default();
     let infos = match saved {
         Some(saved) => {
-            let by_seq: HashMap<u64, SegmentInfo> = saved.into_iter().map(|s| (s.seq, s)).collect();
-            let infos: Vec<SegmentInfo> = segs
-                .iter()
-                .map(|s| by_seq.get(&s.seq).cloned().unwrap_or(SegmentInfo { seq: s.seq, start: s.start, end: s.end, source: Source::Others, cluster: None }))
-                .collect();
+            let infos = match_saved(&segs, &saved);
             // Clustered before voice prints were kept: compute them once, from the mixed audio.
             if let (Some(d), Some(embedder)) = (&diarization, embedder) {
                 if d["voices"].is_null() {
@@ -444,6 +462,35 @@ mod tests {
     }
 
     #[test]
+    fn saved_diarization_follows_time_not_sequence_numbers() {
+        let info = |seq, start, end, source, cluster| SegmentInfo { seq, start, end, source, cluster };
+        // Saved on the live transcript: seq 7, 8, 9.
+        let saved = vec![
+            info(7, 0.0, 4.0, Source::Me, None),
+            info(8, 4.5, 20.0, Source::Others, Some(0)),
+            info(9, 21.0, 30.0, Source::Others, Some(1)),
+        ];
+        // After a retranscription: numbered from 0, cut differently, one more segment at the end.
+        let seg = |seq, start, end| Segment { seq, start, end, text: String::new() };
+        let segs = vec![seg(0, 0.2, 3.8), seg(1, 5.0, 12.0), seg(2, 12.0, 19.0), seg(3, 20.5, 29.0), seg(4, 40.0, 42.0)];
+        let got: Vec<(u64, Source, Option<u32>)> =
+            match_saved(&segs, &saved).into_iter().map(|i| (i.seq, i.source, i.cluster)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, Source::Me, None),
+                (1, Source::Others, Some(0)),
+                (2, Source::Others, Some(0)),
+                (3, Source::Others, Some(1)),
+                (4, Source::Others, None), // nothing saved there
+            ]
+        );
+        // The same transcript gets its own entries back.
+        let same: Vec<Segment> = saved.iter().map(|i| seg(i.seq, i.start, i.end)).collect();
+        assert_eq!(match_saved(&same, &saved), saved);
+    }
+
+    #[test]
     fn rerun_applies_renames() {
         let dir = tempfile::tempdir().unwrap();
         fixture(dir.path());
@@ -475,6 +522,14 @@ mod tests {
             "segments": [info(1, 0.0, 2.0, "me", None), info(2, 3.0, 40.0, "others", Some(0)), info(3, 41.0, 80.0, "others", Some(1))],
             "voices": {"0": prints[0], "1": prints[1]}});
         std::fs::write(dir.join(DIARIZATION_FILE), d.to_string()).unwrap();
+        // The transcript the diarization was computed on: same times (they are matched by time).
+        let path = dir.join("transcripts.json");
+        let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for (seg, (start, end)) in t["segments"].as_array_mut().unwrap().iter_mut().zip([(0.0, 2.0), (3.0, 40.0), (41.0, 80.0)]) {
+            seg["audio_start_time"] = start.into();
+            seg["audio_end_time"] = end.into();
+        }
+        std::fs::write(&path, t.to_string()).unwrap();
     }
 
     #[test]
