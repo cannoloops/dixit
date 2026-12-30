@@ -13,7 +13,7 @@
     {
       "title": "Participants",
       "title_it": "Partecipanti",
-      "instruction": "Real names of the people who took part, from the speaker names or from people addressed by name. Never list generic labels such as 'Speaker A' or 'Parlante B': if there are unnamed speakers, end with one item 'Other unnamed speakers'. If no real name appears, write 'Not stated'",
+      "instruction": "Real names of the people who took part, from the speaker names or from people addressed by name. Only people whose name is in the transcript. Never list generic labels such as 'Speaker A' or 'Parlante B' and never add an entry for unnamed or other speakers. If no real name appears, write only 'Not stated'",
       "format": "list"
     },
     {
