@@ -1252,6 +1252,13 @@ fn row_expected(now: std::time::Instant) -> Option<String> {
         .map(|(folder, _)| folder.clone())
 }
 
+/// The folder whose row is awaited before quitting, asked once the stop is over. A stop already
+/// in its tail when the quit came had taken the manager (no folder to read) and names its
+/// meeting only at its end: read before, the folder was missing, or the meeting before's.
+fn folder_after_stop(read_before: Option<String>) -> Option<String> {
+    row_expected(std::time::Instant::now()).or(read_before)
+}
+
 /// Quitting now would lose something: a recording in progress, or one just stopped and not yet
 /// saved as a meeting.
 pub fn exit_would_lose_a_recording() -> bool {
@@ -1314,7 +1321,7 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
         return;
     }
-    let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
+    let (Some(folder), Some(state)) = (folder_after_stop(folder), app.try_state::<crate::state::AppState>()) else { return };
     let pool = state.db_manager.pool().clone();
     if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
         .await
@@ -2060,6 +2067,23 @@ pub(crate) mod tests {
         assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
         // A worker that finishes is simply awaited.
         assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
+    }
+
+    #[test]
+    fn quitting_during_a_stop_waits_for_the_meeting_that_stop_ends_with() {
+        let _flags = FLAGS.blocking_lock();
+        // Quit while the stop is in its tail: nothing to read yet.
+        *ROW_EXPECTED.lock().unwrap() = None;
+        let read_before = row_expected(std::time::Instant::now());
+        assert_eq!(read_before, None);
+        // The tail ends and names its meeting.
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 2".to_string(), std::time::Instant::now()));
+        assert_eq!(folder_after_stop(read_before).as_deref(), Some("/rec/Call 2"));
+        // The meeting before, stopped less than a minute ago, is not the one awaited.
+        assert_eq!(folder_after_stop(Some("/rec/Call 1".to_string())).as_deref(), Some("/rec/Call 2"));
+        // A stop from here (the manager still had the folder) that names nothing keeps it.
+        *ROW_EXPECTED.lock().unwrap() = None;
+        assert_eq!(folder_after_stop(Some("/rec/Call 3".to_string())).as_deref(), Some("/rec/Call 3"));
     }
 
     #[test]
