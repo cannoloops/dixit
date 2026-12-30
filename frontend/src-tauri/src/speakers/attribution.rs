@@ -258,6 +258,38 @@ fn match_saved(segs: &[Segment], saved: &[SegmentInfo]) -> Vec<SegmentInfo> {
         .collect()
 }
 
+/// Writes the readable transcript (`<title>-Trascrizione della riunione.md`) of the meeting in
+/// `folder` from its `transcripts.json`, `metadata.json` and notes: after the speakers'
+/// attribution, and after an import, which has no speakers (every line is "Altri").
+/// Returns the meeting's title and the file.
+pub fn write_md(folder: &Path) -> Result<(String, PathBuf)> {
+    let transcripts = read_json(&folder.join("transcripts.json")).context("transcripts.json missing or invalid")?;
+    let segments = transcripts["segments"].as_array().context("transcripts.json has no segments")?;
+    let lines: Vec<(String, f64, String)> = segments
+        .iter()
+        .map(|s| {
+            (
+                s["speaker"].as_str().unwrap_or("Altri").to_string(),
+                s["audio_start_time"].as_f64().unwrap_or(0.0),
+                s["text"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let metadata = read_json(&folder.join("metadata.json")).unwrap_or_default();
+    let title = metadata["meeting_name"].as_str().unwrap_or("Riunione").to_string();
+    let started = metadata["created_at"]
+        .as_str()
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&Local))
+        .unwrap_or_else(Local::now);
+    let duration = metadata["duration_seconds"]
+        .as_f64()
+        .unwrap_or_else(|| segments.last().and_then(|s| s["audio_end_time"].as_f64()).unwrap_or(0.0));
+    let md = folder.join(format!("{}-Trascrizione della riunione.md", super::sanitize_title_for_file(&title)));
+    write_teams_md(&md, &title, started, duration, &lines, &crate::notes::for_md(folder))?;
+    Ok((title, md))
+}
+
 pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>, memory: &Voices) -> Result<Outcome> {
     let transcripts_path = folder.join("transcripts.json");
     let mut transcripts = read_json(&transcripts_path).context("transcripts.json missing or invalid")?;
@@ -345,18 +377,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
     std::fs::write(&tmp, serde_json::to_string_pretty(&transcripts)?)?;
     std::fs::rename(&tmp, &transcripts_path)?;
 
-    let metadata = read_json(&folder.join("metadata.json")).unwrap_or_default();
-    let title = metadata["meeting_name"].as_str().unwrap_or("Riunione").to_string();
-    let started = metadata["created_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Local))
-        .unwrap_or_else(Local::now);
-    let duration = metadata["duration_seconds"].as_f64().unwrap_or_else(|| segs.last().map_or(0.0, |s| s.end));
-    let lines: Vec<(String, f64, String)> =
-        segs.iter().zip(&names).map(|(s, n)| (n.clone(), s.start, s.text.clone())).collect();
-    let md = folder.join(format!("{}-Trascrizione della riunione.md", super::sanitize_title_for_file(&title)));
-    write_teams_md(&md, &title, started, duration, &lines, &crate::notes::for_md(folder))?;
+    let (title, md) = write_md(folder)?;
 
     Ok(Outcome {
         title,

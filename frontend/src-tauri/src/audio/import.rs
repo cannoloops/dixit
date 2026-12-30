@@ -694,6 +694,10 @@ async fn run_import<R: Runtime>(
     ) {
         warn!("Failed to write metadata.json: {}", e);
     }
+    // The readable transcript, as after a recording (there the speakers' step writes it).
+    if let Err(e) = crate::speakers::attribution::write_md(&meeting_folder) {
+        warn!("Failed to write the transcript .md: {e:#}");
+    }
 
     emit_progress(&app, "complete", 100, "Import complete");
 
@@ -1068,6 +1072,32 @@ pub async fn is_import_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_imported_file_gets_its_readable_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let seg = |n: u64, at: f64, text: &str| TranscriptSegment {
+            id: format!("s{n}"),
+            text: text.to_string(),
+            timestamp: String::new(),
+            audio_start_time: Some(at),
+            audio_end_time: Some(at + 4.0),
+            duration: Some(4.0),
+        };
+        let segments = vec![seg(0, 0.0, "Buongiorno a tutti."), seg(1, 5.0, "Partiamo dal primo punto."), seg(2, 125.0, "Passiamo al secondo.")];
+        write_transcripts_json(dir.path(), &segments).unwrap();
+        write_import_metadata(dir.path(), "meeting-1", "Intervista cliente", 130.0, "audio.mp4", "import").unwrap();
+        std::fs::write(dir.path().join("notes.json"), "[]").unwrap();
+
+        let (title, md) = crate::speakers::attribution::write_md(dir.path()).unwrap();
+        assert_eq!(title, "Intervista cliente");
+        assert_eq!(md.file_name().unwrap().to_string_lossy(), "Intervista cliente-Trascrizione della riunione.md");
+        let text = std::fs::read_to_string(md).unwrap();
+        assert!(text.contains("Buongiorno a tutti. Partiamo dal primo punto."), "{text}");
+        // No speakers in an import: a block with its time every minute, not one block for all.
+        assert!(text.contains("Altri   2:05") && text.contains("Passiamo al secondo."), "{text}");
+        assert!(text.contains("2m 10s"), "{text}");
+    }
 
     #[test]
     fn the_pinned_summary_language_is_in_the_metadata_before_the_summary_reads_it() {
