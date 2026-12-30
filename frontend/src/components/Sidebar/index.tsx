@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label';
 
 import Logo from '../Logo';
 import Info from '../Info';
+import { userError } from '@/lib/userError';
 
 /** Compact meeting length for the archive: "14 min", "1h19". */
 function formatDuration(seconds: number): string {
@@ -331,7 +332,7 @@ const Sidebar: React.FC = () => {
         if (moveFolder && ['busy', 'outside', 'shared', 'failed'].includes(result?.folder ?? '')) foldersKept += 1;
       } catch (error) {
         console.error('Failed to delete meeting:', id, error);
-        firstError ??= error instanceof Error ? error.message : String(error);
+        firstError ??= userError(error);
       }
     }
 
@@ -442,7 +443,7 @@ const Sidebar: React.FC = () => {
     } catch (error) {
       console.error('Failed to update meeting title:', error);
       toast.error(t('titleUpdateFailed'), {
-        description: error instanceof Error ? error.message : String(error)
+        description: userError(error)
       });
     }
   };

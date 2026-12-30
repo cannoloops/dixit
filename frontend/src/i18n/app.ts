@@ -4,6 +4,7 @@ import { makeT } from '.';
 export const t = makeT({
   it: {
     recording: 'In registrazione',
+    alreadyRunning: "Un'operazione è già in corso: aspetta che finisca.",
     saved: 'Salvata',
     verifyNames: 'Nomi da verificare',
     cancelled: 'Annullata',
@@ -17,6 +18,7 @@ export const t = makeT({
   },
   en: {
     recording: 'Recording',
+    alreadyRunning: 'This is already running: wait for it to finish.',
     saved: 'Saved',
     verifyNames: 'Check names',
     cancelled: 'Cancelled',

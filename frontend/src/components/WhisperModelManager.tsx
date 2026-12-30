@@ -14,6 +14,7 @@ import {
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { t } from '@/i18n/models';
 import { ModelList, ModelListError, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
+import { userError } from '@/lib/userError';
 
 const basicModelNames = ["small", "medium-q5_0", "large-v3-q5_0", "large-v3-turbo", "large-v3"];
 
@@ -175,9 +176,9 @@ export function ModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Whisper:', err);
-        setError(err instanceof Error ? err.message : t('loadModelsFailed'));
+        setError(userError(err));
         toast.error(t('loadTranscriptionModelsFailed'), {
-          description: err instanceof Error ? err.message : t('unknownError'),
+          description: userError(err),
           duration: 5000
         });
       } finally {
@@ -349,7 +350,7 @@ export function ModelManager({
     } catch (err) {
       console.error('Failed to cancel download:', err);
       toast.error(t('cancelFailed'), {
-        description: err instanceof Error ? err.message : t('unknownError'),
+        description: userError(err),
         duration: 4000
       });
     }
@@ -387,7 +388,7 @@ export function ModelManager({
         return newSet;
       });
 
-      const errorMessage = err instanceof Error ? err.message : t('downloadFailedFallback');
+      const errorMessage = userError(err);
       setModels(prev =>
         prev.map(model =>
           model.name === modelName ? { ...model, status: { Error: errorMessage } } : model
@@ -433,7 +434,7 @@ export function ModelManager({
     } catch (err) {
       console.error('Failed to delete model:', err);
       toast.error(t('deleteFailedTitle', { name: displayName }), {
-        description: err instanceof Error ? err.message : t('deleteFailedFallback'),
+        description: userError(err),
         duration: 4000
       });
     }

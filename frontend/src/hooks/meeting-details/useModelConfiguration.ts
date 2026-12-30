@@ -3,6 +3,8 @@ import { ModelConfig } from '@/components/ModelSettingsModal';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import Analytics from '@/lib/analytics';
+import { userError } from '@/lib/userError';
+import { t } from '@/i18n/meeting';
 
 interface UseModelConfigurationProps {
   serverAddress: string | null;
@@ -150,12 +152,8 @@ export function useModelConfiguration({ serverAddress }: UseModelConfigurationPr
       await Analytics.trackSettingsChanged('model_config', `${payload.provider}_${payload.model}`);
     } catch (error) {
       console.error('Failed to save model config:', error);
-      toast.error("Failed to save summary settings", { description: String(error) });
-      if (error instanceof Error) {
-        setError(error.message);
-      } else {
-        setError('Failed to save model config: Unknown error');
-      }
+      toast.error(t('modelSaveFailed'), { description: userError(error) });
+      setError(userError(error));
     }
   }, [modelConfig]);
 

@@ -39,6 +39,7 @@ import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionMod
 import { Progress } from '../ui/progress';
 import { t } from '@/i18n/recording';
 import { t as tApp } from '@/i18n/app';
+import { userError } from '@/lib/userError';
 
 
 interface ImportAudioDialogProps {
@@ -399,7 +400,9 @@ export function ImportAudioDialog({
 
           {/* Error display */}
           {error && (
-            <p className="rounded-md border border-error/40 px-3 py-2 text-sm text-error">{error}</p>
+            <p role="alert" className="rounded-md border border-error/40 px-3 py-2 text-sm text-error">
+              <span className="font-medium">{t('importFailed')}.</span> {userError(error)}
+            </p>
           )}
         </div>
 

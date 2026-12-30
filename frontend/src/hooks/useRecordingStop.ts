@@ -14,6 +14,7 @@ import {
   applyPinnedSummaryLanguageToMeeting,
   detectAndCacheSummaryLanguage,
 } from '@/lib/summary-language-preferences';
+import { userError } from '@/lib/userError';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
@@ -399,7 +400,7 @@ export function useRecordingStop(
       setIsRecordingDisabled(false);
     } catch (error) {
       console.error('Error in handleRecordingStop:', error);
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = userError(error);
       setStatus(RecordingStatus.ERROR, detail);
       toast.error(t('saveFailed'), {
         id: 'save-failed',

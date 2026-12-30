@@ -22,6 +22,7 @@ import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 export default function Home() {
   // Local page state (not moved to contexts)
@@ -154,7 +155,7 @@ export default function Home() {
       }
     } catch (error) {
       toast.error(t('recoverFailed'), {
-        description: error instanceof Error ? error.message : t('unknownError'),
+        description: userError(error),
       });
       throw error;
     }

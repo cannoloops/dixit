@@ -20,6 +20,7 @@ import { formatBytes } from '@/lib/utils';
 import { t } from '@/i18n/shell';
 import { t as tApp } from '@/i18n/app';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
+import { userError } from '@/lib/userError';
 
 interface UpdateDialogProps {
   open: boolean;
@@ -52,7 +53,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
         }
       }).catch((err) => {
         console.error('Failed to get update object:', err);
-        setError(t('updatePrepareFailed', { error: err?.message || t('unknownError') }));
+        setError(t('updatePrepareFailed', { error: userError(err) }));
       });
     } else {
       // Reset state when dialog closes
@@ -77,7 +78,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
           return;
         }
       } catch (err: any) {
-        setError(t('updatePrepareFailed', { error: err?.message || t('unknownError') }));
+        setError(t('updatePrepareFailed', { error: userError(err) }));
         return;
       }
     }
@@ -145,9 +146,9 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       await relaunch();
     } catch (err: any) {
       console.error('Update failed:', err);
-      setError(err?.message || t('updateInstallFailed'));
+      setError(`${t('updateInstallFailed')}: ${userError(err)}`);
       setIsDownloading(false);
-      toast.error(t('updateFailedToast', { error: err?.message || t('unknownError') }));
+      toast.error(t('updateFailedToast', { error: userError(err) }));
     }
   };
 

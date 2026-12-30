@@ -30,6 +30,7 @@ import { cn, isOllamaNotInstalledError } from '@/lib/utils';
 import { toast } from 'sonner';
 import { t } from '@/i18n/models';
 import { DownloadBar, ModelList, ModelListLoading, ModelRow } from '@/components/ModelRow';
+import { userError } from '@/lib/userError';
 
 export interface ModelConfig {
   provider: 'ollama' | 'groq' | 'claude' | 'openai' | 'openrouter' | 'builtin-ai' | 'custom-openai';
@@ -442,7 +443,7 @@ export function ModelSettingsModal({
       // Successfully fetched models, Ollama is installed
       setOllamaNotInstalled(false);
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : t('loadOllamaFailed');
+      const errorMsg = userError(err);
       setError(errorMsg);
 
       // Check if error indicates Ollama is not installed
@@ -453,7 +454,7 @@ export function ModelSettingsModal({
       }
 
       if (!silent) {
-        toast.error(errorMsg);
+        toast.error(t('loadOllamaFailed'), { description: errorMsg });
       }
       console.error('Error loading models:', err);
     } finally {
@@ -497,7 +498,7 @@ export function ModelSettingsModal({
     } catch (err) {
       console.error('Error loading OpenRouter models:', err);
       setOpenRouterError(
-        err instanceof Error ? err.message : t('loadOpenRouterFailed')
+        userError(err)
       );
     } finally {
       setIsLoadingOpenRouter(false);
@@ -685,8 +686,7 @@ export function ModelSettingsModal({
       });
       toast.success(result.message || t('connectionOk'));
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      toast.error(errorMsg);
+      toast.error(t('connectionTestFailed'), { description: userError(err) });
     } finally {
       setIsTestingConnection(false);
     }
@@ -727,7 +727,7 @@ export function ModelSettingsModal({
       // Note: Model is NOT auto-selected - user must explicitly choose it
       // This respects the database as the single source of truth
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : t('downloadFailedFallback');
+      const errorMsg = userError(err);
       console.error('Error downloading model:', err);
 
       // Check if Ollama is not installed and show appropriate error
@@ -759,8 +759,7 @@ export function ModelSettingsModal({
       toast.success(t('builtinDeleted', { name: modelName }));
       await fetchOllamaModels(true); // Refresh list
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : t('deleteFailedFallback');
-      toast.error(errorMsg);
+      toast.error(t('deleteFailedFallback'), { description: userError(err) });
       console.error('Error deleting model:', err);
     }
   };

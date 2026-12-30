@@ -9,6 +9,8 @@ import { Button } from '@/components/ui/button';
 import { AgentsDemo } from '@/components/AgentsDemo';
 import type { AutopilotSettingsValue } from '@/components/AutopilotSettings';
 import { t } from '@/i18n/shell';
+import { t as tSettings } from '@/i18n/settings';
+import { userError } from '@/lib/userError';
 
 // ponytail: per-Mac flag in localStorage; if it gets wiped the announcement shows once more.
 const SEEN_KEY = 'dixit-agents-announced';
@@ -53,7 +55,7 @@ export function AgentsAnnouncement() {
       await invoke('autopilot_save_settings', { settings: { ...settings, mcp_enabled: true } });
       window.dispatchEvent(new Event(MCP_ENABLED_EVENT));
     } catch (error) {
-      toast.error(String(error));
+      toast.error(tSettings('settingsNotSaved'), { description: userError(error) });
     }
     close();
     router.push('/settings?tab=autopilot');

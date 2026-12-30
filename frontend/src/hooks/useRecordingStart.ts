@@ -14,6 +14,7 @@ import {
 } from '@/lib/transcription-model-readiness';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE = 'TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED';
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE = t('runtimeInitFailed');
@@ -280,7 +281,7 @@ export function useRecordingStart(
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
               if (!isRuntimeError) {
-                toast.error(t('startFailedTitle'), { description: errorMsg });
+                toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
               }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
@@ -378,7 +379,7 @@ export function useRecordingStart(
             ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
             : errorMsg);
           if (!isRuntimeError) {
-            toast.error(t('startFailedTitle'), { description: errorMsg });
+            toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
           }
         }
         Analytics.trackButtonClick('start_recording_error', 'sidebar_direct');

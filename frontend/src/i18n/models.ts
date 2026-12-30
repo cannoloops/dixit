@@ -179,6 +179,7 @@ export const t = makeT({
     alreadyDownloading: '{name} è già in download',
     progressPercent: 'Avanzamento: {percent}%',
     loadOllamaFailed: 'Impossibile caricare i modelli di Ollama',
+    connectionTestFailed: 'Prova di connessione non riuscita',
     loadOpenRouterFailed: 'Impossibile caricare i modelli di OpenRouter',
     loadBuiltinFailed: 'Impossibile caricare i modelli IA integrati',
 
@@ -382,6 +383,7 @@ export const t = makeT({
     alreadyDownloading: '{name} is already downloading',
     progressPercent: 'Progress: {percent}%',
     loadOllamaFailed: 'Failed to load Ollama models',
+    connectionTestFailed: 'Connection test failed',
     loadOpenRouterFailed: 'Failed to load OpenRouter models',
     loadBuiltinFailed: 'Failed to load built-in AI models',
 
