@@ -609,6 +609,7 @@ impl RecordingManager {
             monitor.notify_mic_swapped(device.name.clone(), system_name);
         }
         self.state.set_microphone_device(device);
+        self.state.reset_recoverable_errors();
     }
 
     /// Get reference to recording state for external access

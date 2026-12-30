@@ -171,9 +171,22 @@ fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &
 
 /// Both start paths install the same callbacks on a new manager.
 fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
+    // The errors themselves can end the capture (too many, or one that cannot be recovered):
+    // the app would go on saying "recording" with nothing coming in. Stop and save for real, and
+    // say so. Weak: the state owns this callback.
     let app_for_error = app.clone();
+    let state = Arc::downgrade(manager.get_state());
     manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
+        if !state.upgrade().is_some_and(|s| s.take_capture_lost()) {
+            return; // recoverable and still recording: the mic fallback reports its own outcome
+        }
+        error!("Capture ended by audio errors ({error:?}): stopping and saving the recording");
+        report_recording_problem(
+            &app_for_error,
+            crate::i18n::tr("Registrazione interrotta da un errore audio", "Recording interrupted by an audio error"),
+            crate::i18n::tr("Dixit la salva fin qui.", "Dixit is saving it up to this point."),
+        );
+        crate::tray::stop_recording_in_background(&app_for_error, false);
     });
     let app_for_save = app.clone();
     manager.set_save_error_callback(move || {
