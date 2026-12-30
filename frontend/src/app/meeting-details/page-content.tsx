@@ -100,7 +100,7 @@ export default function PageContent({
   const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
 
   // Get model config from ConfigContext
-  const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
+  const { modelConfig, isModelConfigLoading } = useConfig();
 
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
@@ -374,7 +374,6 @@ export default function PageContent({
               summaryStatus={summaryGeneration.summaryStatus}
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}
-              setModelConfig={setModelConfig}
               onSaveModelConfig={handleSaveModelConfig}
               onSaveSummary={meetingData.handleSaveSummary}
               onSummaryChange={meetingData.handleSummaryChange}

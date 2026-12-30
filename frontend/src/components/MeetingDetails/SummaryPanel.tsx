@@ -39,7 +39,6 @@ interface SummaryPanelProps {
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   transcripts: Transcript[];
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;
   onSummaryChange: (summary: Summary) => void;
@@ -70,7 +69,6 @@ export function SummaryPanel({
   summaryStatus,
   transcripts,
   modelConfig,
-  setModelConfig,
   onSaveModelConfig,
   onSaveSummary,
   onSummaryChange,
@@ -249,7 +247,6 @@ export function SummaryPanel({
           {transcripts.length > 0 && typeSlot}
           <SummaryGeneratorButtonGroup
             modelConfig={modelConfig}
-            setModelConfig={setModelConfig}
             onSaveModelConfig={onSaveModelConfig}
             availableTemplates={availableTemplates}
             selectedTemplate={selectedTemplate}
