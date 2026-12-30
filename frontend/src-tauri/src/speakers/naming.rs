@@ -151,6 +151,14 @@ pub fn assign_names_with_evidence(
         .zip(direct)
         .map(|(s, name)| {
             let direct = name.is_some();
+            // The user gave this voice a name when it was "Parlante X": it keeps it whatever the
+            // cluster is called now (the voice memory or a linked transcript may have named it
+            // since, and the rename, filed under the old label, no longer applied).
+            if let (None, Some(c)) = (&name, s.cluster) {
+                if let Some(renamed) = renames.get(&format!("Parlante {}", speaker_letter(c))) {
+                    return (renamed.clone(), true);
+                }
+            }
             let label = name
                 .or_else(|| s.cluster.and_then(|c| cluster_name.get(&c).or_else(|| known.get(&c)).cloned()))
                 .unwrap_or_else(|| match s.cluster {
@@ -189,6 +197,16 @@ mod tests {
         assert!(out.iter().all(|n| n == "Verdi Anna"));
         // A short segment needs half of itself, not a full second.
         assert_eq!(names(&[seg(0, 0.0, 0.8, Source::Others, None)], &[], &[turn("Verdi Anna", 0.3, 2.0)], &[]), vec!["Verdi Anna"]);
+    }
+
+    #[test]
+    fn a_rename_survives_the_voice_memory_naming_the_cluster() {
+        let segs = [seg(0, 0.0, 5.0, Source::Others, Some(0)), seg(1, 6.0, 10.0, Source::Others, Some(1))];
+        let renames = HashMap::from([("Parlante A".to_string(), "Verdi Anna".to_string())]);
+        // Later the memory takes cluster 0 for Rossi and cluster 1 for Bianchi.
+        let known = HashMap::from([(0, "Rossi Mario".to_string()), (1, "Bianchi Luca".to_string())]);
+        let got = assign_names(&segs, &[], &[], &known, &renames, "Manuguerra Vito");
+        assert_eq!(got, vec!["Verdi Anna", "Bianchi Luca"]);
     }
 
     #[test]
