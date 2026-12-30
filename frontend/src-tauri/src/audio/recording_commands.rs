@@ -872,7 +872,13 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
                 // Continue anyway - the worker may have processed most chunks
             }
             None => {
-                warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on");
+                if AUDIO_SAVED.load(Ordering::SeqCst) {
+                    warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on (the final pass rewrites the text from the saved audio)");
+                } else {
+                    // Nothing can tell the user at the next start: without the audio there is
+                    // no final pass, and the meeting carries no "incomplete" mark.
+                    error!("⏱️ Live transcription queue not empty in time and the audio is not saved: the end of this meeting's transcript is lost");
+                }
             }
         }
 

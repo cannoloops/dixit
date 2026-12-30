@@ -352,10 +352,9 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
         if !ready {
             return;
         }
-        let root = crate::audio::recording_preferences::load_recording_preferences(&app)
-            .await
-            .map(|p| p.save_folder)
-            .unwrap_or_else(|_| crate::audio::recording_preferences::get_default_recordings_folder());
+        // Where Dixit records, always (the preferences' `save_folder` is not read by the saver:
+        // when it differed, nothing was ever resumed).
+        let root = crate::audio::recording_preferences::get_default_recordings_folder();
         // All queued at once, so the view lists every meeting waiting for its summary.
         let queue: Vec<_> = own_meetings(&pool(&app), interrupted_meetings(&root))
             .await

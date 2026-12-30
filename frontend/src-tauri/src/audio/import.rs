@@ -993,6 +993,16 @@ pub async fn validate_audio_file_command(path: String) -> Result<AudioFileInfo, 
     validate_audio_file(Path::new(&path)).map_err(|e| e.to_string())
 }
 
+/// The summary language the user keeps fixed, written before the automatic summary reads it:
+/// set by the frontend after `import-complete`, it arrived after the summary had started, which
+/// then came out in the detected language. Absent: the meeting's metadata stay as they are.
+fn pin_summary_language(folder: &std::path::Path, summary_language: Option<&str>) {
+    let Some(language) = summary_language.map(str::trim).filter(|l| !l.is_empty()) else { return };
+    if let Err(e) = crate::summary::metadata::write_summary_language_to_metadata(folder, Some(language)) {
+        warn!("Summary language {language} not written for {}: {e:#}", folder.display());
+    }
+}
+
 /// Start importing an audio file (Beta gated using configContext.betaFeatures)
 #[tauri::command]
 pub async fn start_import_audio_command<R: Runtime>(
@@ -1002,6 +1012,7 @@ pub async fn start_import_audio_command<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    summary_language: Option<String>,
 ) -> Result<ImportStarted, String> {
     // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
@@ -1021,6 +1032,7 @@ pub async fn start_import_audio_command<R: Runtime>(
                     let folder = PathBuf::from(folder);
                     let _pending = crate::summary::auto::Pending::start(&folder);
                     let _in_use = crate::meeting_folder::InUse::start(&folder);
+                    pin_summary_language(&folder, summary_language.as_deref());
                     crate::summary::auto::after_final_transcript(&app, &folder, started).await;
                 }
             }
@@ -1052,6 +1064,20 @@ pub async fn is_import_in_progress_command() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pinned_summary_language_is_in_the_metadata_before_the_summary_reads_it() {
+        use crate::summary::metadata::read_summary_language_from_metadata as read;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("metadata.json"), r#"{"title":"Call"}"#).unwrap();
+        pin_summary_language(dir.path(), None);
+        pin_summary_language(dir.path(), Some("  "));
+        assert_eq!(read(dir.path()).unwrap(), None, "no language passed: as before");
+        pin_summary_language(dir.path(), Some("it"));
+        assert_eq!(read(dir.path()).unwrap().as_deref(), Some("it"));
+        let metadata = std::fs::read_to_string(dir.path().join("metadata.json")).unwrap();
+        assert!(metadata.contains("Call"), "the rest of the metadata stays");
+    }
 
     #[test]
     fn test_audio_extensions() {

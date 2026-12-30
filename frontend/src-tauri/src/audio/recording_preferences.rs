@@ -201,16 +201,15 @@ pub async fn get_default_recordings_folder_path() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    let preferences = load_recording_preferences(&app)
-        .await
-        .map_err(|e| format!("Failed to load preferences: {}", e))?;
+pub async fn open_recordings_folder<R: Runtime>(_app: AppHandle<R>) -> Result<(), String> {
+    // The folder Dixit records into, always: the preferences' `save_folder` is a leftover the
+    // saver does not read, and when it differed this opened the wrong folder.
+    let folder = get_default_recordings_folder();
 
     // Ensure directory exists before trying to open it
-    ensure_recordings_directory(&preferences.save_folder)
-        .map_err(|e| format!("Failed to create directory: {}", e))?;
+    ensure_recordings_directory(&folder).map_err(|e| format!("Failed to create directory: {}", e))?;
 
-    let folder_path = preferences.save_folder.to_string_lossy().to_string();
+    let folder_path = folder.to_string_lossy().to_string();
 
     #[cfg(target_os = "windows")]
     {
