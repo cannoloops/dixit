@@ -50,6 +50,10 @@ pub struct TranscriptSearchResult {
     #[serde(rename = "matchContext")]
     pub match_context: String,
     pub timestamp: String,
+    /// The index of the transcript line the match starts at (same as the MCP tool's
+    /// `transcript_offset`); absent when the match is in the summary.
+    #[serde(rename = "transcriptOffset", default, skip_serializing_if = "Option::is_none")]
+    pub transcript_offset: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -409,8 +413,9 @@ pub(crate) async fn search_results(pool: &sqlx::SqlitePool, query: &str) -> Resu
             .await
             .map_err(|e| format!("Failed to search transcripts: {}", e))?;
         if let Some((title, timestamp)) = meeting {
+            let transcript_offset = crate::mcp_tools::transcript_offset(pool, &hit).await.map_err(|e| format!("Failed to search transcripts: {}", e))?;
             // The sidebar shows the excerpt as plain text: no `**` around the words found.
-            results.push(TranscriptSearchResult { id: hit.meeting_id, title, match_context: hit.excerpt.replace("**", ""), timestamp });
+            results.push(TranscriptSearchResult { id: hit.meeting_id, title, match_context: hit.excerpt.replace("**", ""), timestamp, transcript_offset });
         }
     }
     log_info!("Search completed successfully with {} results.", results.len());
