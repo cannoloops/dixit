@@ -106,6 +106,18 @@ pub fn is_zoom_meeting_window(title: &str) -> bool {
 /// Which meeting platform holds the mic. A browser counts as Meet when a Meet window is the
 /// active tab, or when a Meet session is already running (the user may have switched tab).
 pub fn mic_platform(users: &[AppKind], meet_window: bool, session: Option<Platform>) -> Option<Platform> {
+    // The call being recorded wins as long as its app holds the mic: opening the pre-join of
+    // another app (which takes the mic too) is not the end of this call.
+    let browser = users.iter().any(|k| matches!(k, AppKind::Browser(_)));
+    let held_by_session = match session {
+        Some(Platform::Teams) => users.contains(&AppKind::Teams),
+        Some(Platform::Zoom) => users.contains(&AppKind::Zoom),
+        Some(Platform::Meet) => browser,
+        None => false,
+    };
+    if held_by_session {
+        return session;
+    }
     if users.contains(&AppKind::Teams) {
         Some(Platform::Teams)
     } else if users.contains(&AppKind::Zoom) {
@@ -335,6 +347,11 @@ mod tests {
         // Meet session running, user switched to another tab: still Meet.
         assert_eq!(mic_platform(&[browser], false, Some(Platform::Meet)), Some(Platform::Meet));
         assert_eq!(mic_platform(&[], false, Some(Platform::Meet)), None);
+
+        // The session's app keeps the mic: another app taking it too does not end the call.
+        assert_eq!(mic_platform(&[browser, AppKind::Teams], false, Some(Platform::Meet)), Some(Platform::Meet));
+        assert_eq!(mic_platform(&[AppKind::Zoom, AppKind::Teams], false, Some(Platform::Zoom)), Some(Platform::Zoom));
+        assert_eq!(mic_platform(&[AppKind::Teams], false, Some(Platform::Zoom)), Some(Platform::Teams), "Zoom let go: that call is over");
 
         // No mic: the window of the session's platform is the one that counts.
         assert_eq!(window_platform(true, true, true, Some(Platform::Teams)), Some(Platform::Teams));
