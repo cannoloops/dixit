@@ -2,7 +2,11 @@
 //!
 //! DIXIT_DB_COPY=/path/copy.sqlite DIXIT_OUT=/path/out \
 //!   cargo test --lib -p meetily verifica_riassunti -- --ignored --nocapture
-//! Optional: DIXIT_MODEL (default gemma4:latest, via Ollama), DIXIT_ONLY (meeting id prefix).
+//! Optional: DIXIT_MODEL (default gemma4:latest, via Ollama), DIXIT_ONLY (meeting id prefix),
+//! DIXIT_IDS (meeting ids, comma-separated).
+//! With the app's own engine, as the colleagues run it: DIXIT_PROVIDER=builtin-ai
+//! DIXIT_MODEL=gemma4:e4b DIXIT_APP_DATA=<dir with models/summary/*.gguf>.
+//! The run goes on after a meeting with missing sections and fails at the end, report written.
 //! Notes in meeting_note_entries (if the copy has the table) go to <user_notes> as in the app.
 
 use crate::summary::auto::transcript_text;
@@ -40,21 +44,26 @@ async fn verifica_riassunti() {
     let meetings: Vec<(String, String)> =
         sqlx::query_as("SELECT id, title FROM meetings ORDER BY created_at").fetch_all(&pool).await.unwrap();
     let client = reqwest::Client::new();
-    let provider = LLMProvider::Ollama;
+    let provider: LLMProvider = std::env::var("DIXIT_PROVIDER").map_or(LLMProvider::Ollama, |p| LLMProvider::from_str(&p).expect("DIXIT_PROVIDER"));
+    let app_data = std::env::var("DIXIT_APP_DATA").ok().map(std::path::PathBuf::from);
+    // The built-in engine's real room for the transcript (Gemma 4 E4B: 32768 tokens of context).
+    let threshold = if provider == LLMProvider::BuiltInAI { crate::summary::service::builtin_token_threshold(32768) } else { 130_000 };
+    let ids: Vec<String> = std::env::var("DIXIT_IDS").map(|s| s.split(',').map(str::to_string).collect()).unwrap_or_default();
     let mut report = Vec::new();
+    let mut failures = Vec::new();
 
     let only = std::env::var("DIXIT_ONLY").unwrap_or_default();
-    for (id, title) in meetings.into_iter().filter(|(id, _)| id.starts_with(&only)) {
+    for (id, title) in meetings.into_iter().filter(|(id, _)| id.starts_with(&only) && (ids.is_empty() || ids.contains(id))) {
         let text = transcript_text(&pool, &id).await.unwrap();
         let notes = format_user_notes(&crate::notes::list(&pool, &id).await.unwrap_or_default());
-        let class = classify_meeting(&client, &provider, &model, "", &text, None, None, None, None)
+        let class = classify_meeting(&client, &provider, &model, "", &text, None, None, app_data.as_ref(), None)
             .await
             .unwrap();
         let template = templates::get_template(class.kind.template_id()).unwrap();
         let started = std::time::Instant::now();
         let summary = generate_meeting_summary(
             &client, &provider, &model, "", &text, "", &notes, class.kind.template_id(), &template,
-            130_000, None, None, None, None, None, None, None, Some("it"), Some("it"), None,
+            threshold, None, None, None, None, None, app_data.as_ref(), None, Some("it"), Some("it"), None,
         )
         .await
         .unwrap();
@@ -64,6 +73,9 @@ async fn verifica_riassunti() {
             .map(|s| s.title.as_str())
             .filter(|t| !summary.english_markdown.contains(t))
             .collect();
+        // An Italian summary carries the template's Italian titles, whatever the model translated.
+        let missing_italian_titles: Vec<&str> =
+            template.sections.iter().filter_map(|s| s.title_it.as_deref()).filter(|t| !summary.final_markdown.contains(t)).collect();
         let suspicious = numbers_not_in(&summary.final_markdown, &text);
         eprintln!("{id} {title}: {} ({:?}) missing sections {missing_sections:?}", class.kind.id(), class.reason);
         std::fs::write(out.join(format!("{id}.md")), &summary.final_markdown).unwrap();
@@ -72,12 +84,17 @@ async fn verifica_riassunti() {
         report.push(serde_json::json!({
             "id": id, "title": title, "chars": text.chars().count(), "type": class.kind.id(),
             "reason": class.reason, "template": class.kind.template_id(),
-            "missing_sections": missing_sections, "numbers_not_in_transcript": suspicious,
+            "missing_sections": missing_sections, "missing_italian_titles": missing_italian_titles,
+            "numbers_not_in_transcript": suspicious,
             "seconds": started.elapsed().as_secs(), "notes": notes,
         }));
-        assert!(missing_sections.is_empty(), "{id}: missing sections {missing_sections:?}");
+        if !missing_sections.is_empty() {
+            failures.push(format!("{id}: missing sections {missing_sections:?}"));
+        }
+        std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
     }
-    std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    let _ = crate::summary::summary_engine::shutdown_sidecar_gracefully().await;
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]
