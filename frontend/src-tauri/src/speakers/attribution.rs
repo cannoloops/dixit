@@ -201,10 +201,14 @@ fn match_saved(segs: &[Segment], saved: &[SegmentInfo]) -> Vec<SegmentInfo> {
     segs.iter()
         .map(|s| {
             let overlap = |i: &SegmentInfo| i.end.min(s.end) - i.start.max(s.start);
-            let best = saved
-                .iter()
-                .filter(|i| overlap(i) > 0.0 || (i.start <= s.start && s.start <= i.end))
-                .max_by(|a, b| overlap(a).total_cmp(&overlap(b)));
+            // Its own entry first (unchanged transcript), then the most overlapping one.
+            let own = saved.iter().find(|i| i.seq == s.seq && i.start == s.start && i.end == s.end);
+            let best = own.or_else(|| {
+                saved
+                    .iter()
+                    .filter(|i| overlap(i) > 0.0 || (i.start <= s.start && s.start <= i.end))
+                    .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+            });
             SegmentInfo {
                 seq: s.seq,
                 start: s.start,

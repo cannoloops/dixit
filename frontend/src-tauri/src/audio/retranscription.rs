@@ -876,13 +876,22 @@ pub async fn start_retranscription_command<R: Runtime>(
             // Dixit: the new segments get their speakers back (the saved diarization is matched
             // by time) and the .md is rewritten; without this the names were gone from the DB.
             Ok(_) => {
+                crate::speakers::take_rerun(&folder); // covered by the attribution below
                 if let Err(e) = crate::speakers::process_meeting(app, folder, false).await {
                     error!("Speaker attribution after retranscription failed: {e:#}");
                 }
             }
             // Errors are already emitted as events in start_retranscription
             // so we just log here for debugging
-            Err(e) => error!("Retranscription failed: {}", e),
+            Err(e) => {
+                error!("Retranscription failed: {}", e);
+                // A rename or a note skipped while it ran still gets its attribution.
+                if crate::speakers::take_rerun(&folder) {
+                    if let Err(e) = crate::speakers::process_meeting(app, folder, false).await {
+                        error!("Speaker rerun failed: {e:#}");
+                    }
+                }
+            }
         }
     });
 

@@ -67,6 +67,32 @@ fn is_busy(folder: &Path) -> bool {
     BUSY.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|f| f == folder)
 }
 
+/// Meetings whose attribution was asked for while they were busy: whoever held them runs it once
+/// more on release, so a rename or a note that arrived during its own attribution is not lost.
+static RERUN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn take_rerun(folder: &Path) -> bool {
+    let mut rerun = RERUN.lock().unwrap_or_else(|e| e.into_inner());
+    let asked = rerun.iter().any(|f| f == folder);
+    rerun.retain(|f| f != folder);
+    asked
+}
+
+/// The chain's own attribution: the meeting is free again right after it (the summary does not
+/// touch speakers), and what was asked meanwhile is run once.
+async fn attribute_and_release<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy, notify: bool) {
+    take_rerun(folder); // asked before this attribution: it covers them
+    if let Err(e) = process_meeting(app.clone(), folder.to_path_buf(), notify).await {
+        log::error!("Speaker attribution failed: {e:#}");
+    }
+    drop(busy);
+    if take_rerun(folder) {
+        if let Err(e) = process_meeting(app.clone(), folder.to_path_buf(), false).await {
+            log::error!("Speaker rerun failed: {e:#}");
+        }
+    }
+}
+
 /// `process_meeting` for whoever is not the post-call chain (a note edited, a speaker renamed, a
 /// Teams transcript linked). While the meeting is busy it does nothing: an attribution on the
 /// transcript about to be replaced would save a diarization of the wrong segments and delete the
@@ -75,6 +101,7 @@ fn is_busy(folder: &Path) -> bool {
 pub async fn process_meeting_when_idle<R: Runtime>(app: AppHandle<R>, folder: PathBuf, notify: bool) -> anyhow::Result<()> {
     if is_busy(&folder) {
         log::info!("Attribution of {} left to the work in progress on it", folder.display());
+        RERUN.lock().unwrap_or_else(|e| e.into_inner()).push(folder);
         return Ok(());
     }
     process_meeting(app, folder, notify).await
@@ -199,7 +226,6 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
         let in_use = crate::meeting_folder::InUse::start(&folder);
         let busy = Busy::start(&folder);
         tauri::async_runtime::spawn(async move {
-            let _busy = busy; // notes and renames don't start their own attribution meanwhile
             let _pending = pending; // the view shows "automatic summary on its way" until this ends
             let _in_use = in_use; // deleting the meeting meanwhile leaves the folder where it is
             // Taken now: the next recording sets it again.
@@ -214,9 +240,8 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
                 final_ok = crate::audio::retranscription::run_final_pass(&app, &folder).await;
             }
             set_phase(&folder, Phase::Speakers);
-            if let Err(e) = process_meeting(app.clone(), folder.clone(), final_ok).await {
-                log::error!("Speaker attribution failed: {e:#}");
-            }
+            // `busy`: notes and renames don't start their own attribution until this one is done.
+            attribute_and_release(&app, &folder, busy, final_ok).await;
             // Dixit: the summary starts only on the final, attributed transcript.
             crate::summary::auto::after_final_transcript(&app, &folder, stopped_at).await;
         });
@@ -289,7 +314,7 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
                 (folder, pending, in_use, busy)
             })
             .collect();
-        for (folder, _pending, _in_use, _busy) in queue {
+        for (folder, _pending, _in_use, busy) in queue {
             log::info!("Resuming the post-call work of {}", folder.display());
             let resumed_at = chrono::Utc::now();
             let mut final_ok = true;
@@ -298,9 +323,7 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
                 final_ok = crate::audio::retranscription::run_final_pass(&app, &folder).await;
             }
             set_phase(&folder, Phase::Speakers);
-            if let Err(e) = process_meeting(app.clone(), folder.clone(), final_ok).await {
-                log::error!("Speaker attribution failed: {e:#}");
-            }
+            attribute_and_release(&app, &folder, busy, final_ok).await;
             crate::summary::auto::after_final_transcript(&app, &folder, resumed_at).await;
         }
     });
@@ -434,6 +457,16 @@ mod tests {
         assert!(!is_busy(Path::new("/rec/another meeting")));
         drop(chain);
         assert!(!is_busy(folder));
+    }
+
+    #[test]
+    fn attribution_asked_on_a_busy_meeting_is_remembered_once() {
+        let folder = Path::new("/rec/2026-12-30 11.00 Rerun test");
+        assert!(!take_rerun(folder));
+        RERUN.lock().unwrap().push(folder.to_path_buf());
+        RERUN.lock().unwrap().push(folder.to_path_buf()); // two renames in a row
+        assert!(take_rerun(folder));
+        assert!(!take_rerun(folder));
     }
 
     #[test]
