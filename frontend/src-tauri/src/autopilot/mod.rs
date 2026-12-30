@@ -169,7 +169,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                         Ok(true) if PENDING_CANCEL.swap(false, Ordering::SeqCst) => {
                             log::info!("Autopilot: honouring an Annulla pressed during start");
                             if let Err(e) = cancel(&app).await {
-                                log::error!("Pending cancel failed: {e}");
+                                log::error!("Pending cancel failed: {e}"); // cancel told the user
                             }
                             tracker.manual_stop();
                         }
@@ -354,7 +354,16 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     log::info!("Cancelling recording, folder {:?}", folder);
     if let Err(e) = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await {
         // Not stopped by this call (another stop is saving it): it is not a cancelled recording.
+        // The banner is already closed (it goes at the click, the stop takes seconds): say it.
         *CANCELLED_FOLDER.lock().unwrap() = None;
+        notify(
+            app,
+            crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
+            crate::i18n::tr(
+                "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
+                "It was already being saved: you will find it among the meetings and can delete it there.",
+            ),
+        );
         return Err(e);
     }
     end_session();
