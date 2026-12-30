@@ -175,9 +175,11 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                         Ok(()) => seen_recording = true,
                         Err(e) => {
                             log::error!("Autopilot: recording did not start: {e}");
-                            notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
-                            // Don't retry every 2 s for the rest of this call.
-                            tracker.manual_stop();
+                            // A couple of spaced retries (a device still connecting), then the
+                            // call is given up and the user told: not every 2 s for the whole call.
+                            if tracker.start_failed(Instant::now()) {
+                                notify(&app, crate::i18n::tr("Avvio automatico non riuscito", "Automatic start failed"), &e);
+                            }
                         }
                     }
                     last_identity_check = Instant::now();

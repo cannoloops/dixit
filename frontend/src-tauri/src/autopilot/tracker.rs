@@ -64,11 +64,19 @@ pub struct CallTracker {
     was_recording: bool,
     /// A Stop was issued by the tracker: the next recording→stopped transition is ours.
     expecting_stop: bool,
+    /// Automatic starts failed in a row for this call, and when the next one may be tried.
+    failed_starts: u32,
+    retry_at: Option<Instant>,
 }
+
+/// An automatic start that fails (headphones still connecting) is tried this many times in all,
+/// `START_RETRY` apart, before the call is given up.
+const START_ATTEMPTS: u32 = 3;
+const START_RETRY: Duration = Duration::from_secs(10);
 
 impl CallTracker {
     pub fn new(start_after: Duration, stop_after: Duration) -> Self {
-        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false }
+        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false, failed_starts: 0, retry_at: None }
     }
 
     pub fn is_auto_session(&self) -> bool {
@@ -108,6 +116,19 @@ impl CallTracker {
         self.suppressed = true;
     }
 
+    /// The start asked by `Action::Start` failed. False: it will be asked again in `START_RETRY`.
+    /// True: that was the last attempt, no more starts until this call ends (and the user is told).
+    pub fn start_failed(&mut self, now: Instant) -> bool {
+        self.session = None;
+        self.failed_starts += 1;
+        if self.failed_starts >= START_ATTEMPTS {
+            self.suppressed = true;
+            return true;
+        }
+        self.retry_at = Some(now + START_RETRY);
+        false
+    }
+
     pub fn observe(&mut self, now: Instant, obs: &Observation, recording: bool) -> Option<Action> {
         self.mic_since = match (obs.mic, self.mic_since) {
             (Some(p), Some((q, since))) if p == q => Some((q, since)),
@@ -123,6 +144,10 @@ impl CallTracker {
             .map_or(true, |t| now.saturating_duration_since(t) >= gone_after);
         if self.suppressed && call_gone {
             self.suppressed = false;
+        }
+        if recording || call_gone {
+            self.failed_starts = 0;
+            self.retry_at = None;
         }
         // A recording the user started by hand and then stopped during the call: same rule as a
         // manual stop of an auto-started one, no restart until this call ends.
@@ -144,7 +169,7 @@ impl CallTracker {
             return None;
         }
 
-        if recording || self.suppressed {
+        if recording || self.suppressed || self.retry_at.is_some_and(|t| now < t) {
             return None;
         }
         match self.mic_since {
@@ -195,6 +220,36 @@ mod tests {
         assert_eq!(adoptable(&MIC_TEAMS), Some(Platform::Teams));
         assert_eq!(adoptable(&WINDOW_TEAMS), None);
         assert_eq!(adoptable(&NOTHING), None);
+    }
+
+    #[test]
+    fn a_failed_start_is_retried_twice_before_giving_up_the_call() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
+        assert!(!tr.start_failed(at(5)), "first failure: try again");
+        assert_eq!(run(&mut tr, t0, 6, 16, &MIC_TEAMS, false), vec![(15, Action::Start(Platform::Teams))]);
+        assert!(!tr.start_failed(at(15)));
+        assert_eq!(run(&mut tr, t0, 16, 26, &MIC_TEAMS, false), vec![(25, Action::Start(Platform::Teams))]);
+        assert!(tr.start_failed(at(25)), "third failure: give up and tell the user");
+        assert!(run(&mut tr, t0, 26, 600, &MIC_TEAMS, false).is_empty(), "no more starts in this call");
+        // The next call gets its own three attempts.
+        assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
+        assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
+        assert!(!tr.start_failed(at(655)));
+    }
+
+    #[test]
+    fn a_start_that_works_at_the_second_attempt_clears_the_count() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        assert!(!tr.start_failed(at(5)));
+        assert_eq!(run(&mut tr, t0, 6, 16, &MIC_TEAMS, false), vec![(15, Action::Start(Platform::Teams))]);
+        assert!(run(&mut tr, t0, 16, 20, &MIC_TEAMS, true).is_empty()); // recording: it worked
+        assert!(tr.is_auto_session());
+        assert!(!tr.start_failed(at(20)), "a later failure starts from one again");
+        assert!(!tr.start_failed(at(21)));
     }
 
     #[test]
