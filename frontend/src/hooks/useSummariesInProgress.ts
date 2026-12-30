@@ -120,9 +120,10 @@ function subscribeFinalPass(listener: () => void) {
   passListeners.add(listener);
   if (passListeners.size === 1) {
     passUnlisten = [
-      listen<{ meeting_id: string; progress_percentage: number }>('retranscription-progress', ({ payload }) =>
-        setFinalPass({ meeting_id: payload.meeting_id, progress: payload.progress_percentage })
-      ),
+      listen<{ meeting_id: string; stage: string; progress_percentage: number }>('retranscription-progress', ({ payload }) => {
+        // A «Ritrascrivi» waiting its turn must not replace the pass that is running.
+        if (payload.stage !== 'queued') setFinalPass({ meeting_id: payload.meeting_id, progress: payload.progress_percentage });
+      }),
       listen('retranscription-complete', () => setFinalPass(null)),
       listen('retranscription-error', () => setFinalPass(null)),
     ];
