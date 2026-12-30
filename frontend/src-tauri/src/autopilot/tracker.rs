@@ -97,6 +97,8 @@ impl CallTracker {
     /// suppression that belonged to the previous call, so the new one is recorded on its own.
     pub fn new_call(&mut self) -> Option<Action> {
         self.suppressed = false;
+        self.failed_starts = 0;
+        self.retry_at = None;
         let stop = self.session.take().map(|_| Action::Stop);
         self.expecting_stop |= stop.is_some();
         stop
@@ -238,6 +240,20 @@ mod tests {
         assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
         assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
         assert!(!tr.start_failed(at(655), true));
+    }
+
+    #[test]
+    fn the_call_after_a_given_up_one_gets_its_own_attempts() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        assert!(!tr.start_failed(at(5), true));
+        run(&mut tr, t0, 6, 16, &MIC_TEAMS, false);
+        assert!(!tr.start_failed(at(15), true));
+        // The window title changes: another call, with the mic held all along.
+        assert_eq!(tr.new_call(), None);
+        assert_eq!(run(&mut tr, t0, 16, 18, &MIC_TEAMS, false), vec![(16, Action::Start(Platform::Teams))], "no wait left from the old call");
+        assert!(!tr.start_failed(at(16), true), "and a first failure is a first failure");
     }
 
     #[test]
