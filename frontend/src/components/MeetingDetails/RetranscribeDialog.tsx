@@ -25,6 +25,7 @@ import { displayName } from '@/components/LanguageSelection';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 import { Progress } from '../ui/progress';
+import { stageLabel } from '@/lib/batchStage';
 import { t } from '@/i18n/meeting';
 import { userError } from '@/lib/userError';
 
@@ -226,6 +227,12 @@ export function RetranscribeDialog({
     } catch (err: any) {
       setIsProcessing(false);
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
+      // Asked twice: the first request is still going, nothing failed.
+      if (/già in ritrascrizione|already being retranscribed/i.test(errorMsg)) {
+        toast.info(errorMsg);
+        onOpenChange(false);
+        return;
+      }
       setError(errorMsg);
 
       await Analytics.trackError('enhance_transcript_failed', errorMsg);
@@ -362,7 +369,7 @@ export function RetranscribeDialog({
             <div className="space-y-2">
               <Progress value={Math.min(progress.progress_percentage, 100)} />
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{progress.stage}</span>
+                <span>{stageLabel(progress.stage)}</span>
                 <span className="tabular-nums">{Math.round(progress.progress_percentage)}%</span>
               </div>
               <p className="text-sm text-muted-foreground text-center">
