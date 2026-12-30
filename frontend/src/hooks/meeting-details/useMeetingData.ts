@@ -49,6 +49,12 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   // Sidebar context
   const { setCurrentMeeting, setMeetings, meetings: sidebarMeetings } = useSidebar();
 
+  // A rename from the sidebar reaches the open meeting (header and "Copy").
+  const sidebarTitle = sidebarMeetings.find((m: CurrentMeeting) => m.id === meeting.id)?.title;
+  useEffect(() => {
+    if (sidebarTitle) setMeetingTitle(sidebarTitle);
+  }, [sidebarTitle]);
+
   // Sync aiSummary state when summaryData prop changes (fixes display of fetched summaries)
   useEffect(() => {
     console.log('[useMeetingData] Syncing summary data from prop:', summaryData ? 'present' : 'null');
