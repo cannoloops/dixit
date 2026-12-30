@@ -28,6 +28,8 @@ static SESSION: Lazy<Mutex<Option<Session>>> = Lazy::new(|| Mutex::new(None));
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 /// Folder of a recording the user cancelled: post-processing must skip it.
 static CANCELLED_FOLDER: Lazy<Mutex<Option<PathBuf>>> = Lazy::new(|| Mutex::new(None));
+/// The stop that is running was asked by «Annulla».
+static CANCELLING: AtomicBool = AtomicBool::new(false);
 /// "Annulla" pressed while the auto-start was still bringing the recording up.
 static PENDING_CANCEL: AtomicBool = AtomicBool::new(false);
 /// Platform of a call the user started recording by hand; the loop takes it over on its next tick.
@@ -343,6 +345,25 @@ pub(crate) fn cancel_in_background<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
+/// «Annulla» while a stop is already closing the recording. `None`: no stop is running, cancel
+/// as usual. `Some(false)`: that stop is an earlier «Annulla», nothing to do or say.
+/// `Some(true)`: it is an ordinary stop, the recording is being saved and the user must know.
+fn during_a_stop(stopping: bool, cancelling: bool) -> Option<bool> {
+    stopping.then_some(!cancelling)
+}
+
+/// The banner is already closed (it goes at the click, the stop takes seconds): say it.
+fn not_cancelled<R: Runtime>(app: &AppHandle<R>) {
+    notify(
+        app,
+        crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
+        crate::i18n::tr(
+            "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
+            "It was already being saved: you will find it among the meetings and can delete it there.",
+        ),
+    );
+}
+
 async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     use crate::audio::recording_commands as rc;
     banner::close(app);
@@ -358,21 +379,29 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         }
         return Ok(());
     }
+    match during_a_stop(rc::is_stopping(), CANCELLING.load(Ordering::SeqCst)) {
+        // A second «Annulla» (banner, then the tray): the first is throwing the recording away.
+        // `CANCELLED_FOLDER` stays: it is what keeps the post-call work off that folder.
+        Some(false) => return Ok(()),
+        Some(true) => {
+            not_cancelled(app);
+            return Ok(());
+        }
+        None => {}
+    }
     let folder = rc::get_meeting_folder_path().await?.map(PathBuf::from);
     *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
     log::info!("Cancelling recording, folder {:?}", folder);
-    if let Err(e) = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await {
-        // Not stopped by this call (another stop is saving it): it is not a cancelled recording.
-        // The banner is already closed (it goes at the click, the stop takes seconds): say it.
+    CANCELLING.store(true, Ordering::SeqCst);
+    let stopped = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await;
+    CANCELLING.store(false, Ordering::SeqCst);
+    if let Err(e) = stopped {
+        // Not stopped by this call: it is not a cancelled recording. A stop that got stuck has
+        // already told the user so itself.
         *CANCELLED_FOLDER.lock().unwrap() = None;
-        notify(
-            app,
-            crate::i18n::tr("Registrazione non annullata", "Recording not cancelled"),
-            crate::i18n::tr(
-                "Era già in chiusura: la trovi tra le riunioni, da lì puoi eliminarla.",
-                "It was already being saved: you will find it among the meetings and can delete it there.",
-            ),
-        );
+        if e == rc::STOP_ALREADY_RUNNING {
+            not_cancelled(app);
+        }
         return Err(e);
     }
     end_session();
@@ -437,6 +466,13 @@ pub async fn autopilot_request_accessibility(prompt: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_annulla_during_the_stop_neither_lies_nor_frees_the_folder() {
+        assert_eq!(during_a_stop(false, false), None, "no stop running: cancel as usual");
+        assert_eq!(during_a_stop(true, true), Some(false), "the first «Annulla» is at work: silence");
+        assert_eq!(during_a_stop(true, false), Some(true), "an ordinary stop is saving it: say so");
+    }
 
     #[test]
     fn the_start_that_loses_neither_replaces_nor_ends_the_session_of_the_winner() {

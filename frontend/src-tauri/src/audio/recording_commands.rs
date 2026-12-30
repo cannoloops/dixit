@@ -45,6 +45,11 @@ static IS_RECORDING: AtomicBool = AtomicBool::new(false);
 /// and surfaces a spurious "Microphone fallback failed" toast.
 static IS_RECORDING_STOPPING: AtomicBool = AtomicBool::new(false);
 
+/// A stop is saving the recording right now.
+pub(crate) fn is_stopping() -> bool {
+    IS_RECORDING_STOPPING.load(Ordering::SeqCst)
+}
+
 /// Recording is live and not being torn down — the only state in which the
 /// mic-disconnect fallback should run or report.
 fn recording_live() -> bool {
@@ -99,7 +104,7 @@ impl Drop for StoppingGuard {
 
 /// What a second, concurrent stop gets back. The frontend already ignores this text, and the
 /// tray and the autopilot emit `recording-stop-complete` only after an `Ok`.
-const STOP_ALREADY_RUNNING: &str = "No recording in progress";
+pub(crate) const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 
 /// Backstop for the whole stop tail. Its own steps add up to about 17 minutes (10 for the live
 /// transcription queue, 5 for the audio merge, the rest for capture and models): past this the
