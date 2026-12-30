@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { formatSummaryModelSizeLabelFromMb } from '@/lib/onboarding-summary-model';
+import { decimal } from '@/lib/utils';
 import { t } from '@/i18n/models';
 import { ModelList, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
 
@@ -264,7 +265,7 @@ export function BuiltInModelManager({
         progress: progress ?? 0,
         info:
           info?.totalMb > 0
-            ? `${info.downloadedMb.toFixed(1)} / ${info.totalMb.toFixed(1)} MiB${info.speedMbps > 0 ? ` · ${info.speedMbps.toFixed(1)} MiB/s` : ''}`
+            ? `${decimal(info.downloadedMb)} / ${decimal(info.totalMb)} MiB${info.speedMbps > 0 ? ` · ${decimal(info.speedMbps)} MiB/s` : ''}`
             : undefined,
       };
     }
@@ -303,7 +304,7 @@ export function BuiltInModelManager({
       <div className={cn(layout === 'dialog' && 'max-h-[50vh] overflow-y-auto pr-2')}>
         <ModelList>
           {models.map((model) => {
-            const sizeLabel = formatSummaryModelSizeLabelFromMb(model.size_mb);
+            const sizeLabel = formatSummaryModelSizeLabelFromMb(model.size_mb, decimal);
             const description = DESCRIPTIONS[model.name];
             const detail = [description ? t(description) : model.description, t('contextTokens', { count: model.context_size })]
               .filter(Boolean)

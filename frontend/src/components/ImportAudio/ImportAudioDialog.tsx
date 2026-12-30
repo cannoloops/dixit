@@ -39,6 +39,7 @@ import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionMod
 import { Progress } from '../ui/progress';
 import { t } from '@/i18n/recording';
 import { t as tApp } from '@/i18n/app';
+import { formatBytes } from '@/lib/utils';
 import { userError } from '@/lib/userError';
 
 
@@ -58,13 +59,6 @@ function formatDuration(seconds: number): string {
     return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   }
   return `${minutes}:${secs.toString().padStart(2, '0')}`;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 export function ImportAudioDialog({
@@ -281,7 +275,7 @@ export function ImportAudioDialog({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{fileInfo.filename}</p>
                       <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                        {formatDuration(fileInfo.duration_seconds)} · {formatFileSize(fileInfo.size_bytes)} · {fileInfo.format}
+                        {formatDuration(fileInfo.duration_seconds)} · {formatBytes(fileInfo.size_bytes)} · {fileInfo.format}
                       </p>
                     </div>
                     <Button variant="ghost" size="sm" onClick={handleSelectFile}>
