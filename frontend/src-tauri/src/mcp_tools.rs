@@ -396,7 +396,7 @@ async fn search_transcripts(pool: &SqlitePool, args: &Value) -> Result<String, S
 async fn find_hits(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<(Vec<Hit>, Option<String>), String> {
     let mut warning = None;
     let wide = (limit * 3).max(30) as i64; // each list is longer than the final one, so the fusion has material
-    let classic = if mode == "smart" { vec![] } else { search::search_classic(pool, q, wide, meeting).await.map_err(db_err)? };
+    let classic = if mode == "smart" { vec![] } else { search::search_classic(pool, q, wide, meeting, true).await.map_err(db_err)? };
     let smart = match (mode, query_vec) {
         ("classic", _) => vec![],
         (_, Ok(v)) => search::search_smart(pool, &v, wide as usize, meeting).await.map_err(db_err)?,
@@ -416,14 +416,15 @@ async fn find_hits(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting
 
 /// No cap on the chunks read for the sidebar: a meeting left out would vanish from the list
 /// without a sign («test» is in 2349 chunks of 266 meetings; reading them all takes 16 ms).
-const SIDEBAR_HITS: usize = 100_000;
+const SIDEBAR_HITS: i64 = 100_000;
 /// With fewer meetings than this the sidebar adds the ones that say it in other words…
 const SIDEBAR_FEW: usize = 5;
 /// …at most this many.
 const SIDEBAR_BY_MEANING: usize = 8;
 
 /// The sidebar's search, on the same path as the `search_transcripts` tool: one hit per meeting,
-/// the best one. It finds words in any order, in notes and summaries too.
+/// the best one. It finds words in any order, in notes and summaries too; all the words must be
+/// there (the tool falls back on any of them, the sidebar on the meaning or on nothing).
 /// The sidebar shows the meetings by date, not by score, and searches at every keystroke, so:
 /// - the meetings that hold the words all come back, and the ones found by meaning only fill in
 ///   when the words found few (mixed in by date, dozens of loosely related meetings hide the rest);
@@ -454,7 +455,7 @@ pub async fn sidebar_search(pool: &SqlitePool, q: &str) -> Result<Vec<Hit>, Stri
 
 async fn sidebar_hits(pool: &SqlitePool, q: &str, query_vec: Option<Vec<f32>>) -> Result<Vec<Hit>, String> {
     let mut seen = std::collections::HashSet::new();
-    let (mut hits, _) = find_hits(pool, q, "classic", SIDEBAR_HITS, None, Err(String::new())).await?;
+    let mut hits = search::search_classic(pool, q, SIDEBAR_HITS, None, false).await.map_err(db_err)?;
     hits.retain(|h| seen.insert(h.meeting_id.clone()));
     if let Some(v) = query_vec.filter(|_| hits.len() < SIDEBAR_FEW) {
         let (by_meaning, _) = find_hits(pool, q, "smart", SIDEBAR_BY_MEANING * 3, None, Ok(v)).await?;
@@ -674,6 +675,14 @@ mod tests {
         let hits = sidebar_hits(&p, "produzione", Some(vec![1.0, 0.0])).await.unwrap();
         assert_eq!(hits.iter().map(|h| h.meeting_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
         assert!(sidebar_search(&p, "  ").await.unwrap().is_empty());
+        // no meeting holds all the words: nothing (the MCP tool answers with any of them)
+        assert!(sidebar_hits(&p, "credenziali xyzzy", None).await.unwrap().is_empty());
+        assert_eq!(find_hits(&p, "credenziali xyzzy", "classic", 10, None, Err(String::new())).await.unwrap().0.len(), 2);
+        // what the command gives the sidebar: the title, the excerpt as plain text
+        let results = crate::api::search_results(&p, "credenziali produzione").await.unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!((results[0].id.as_str(), results[0].title.as_str()), ("a", "SAL portale"));
+        assert!(results[0].match_context.contains("credenziali di produzione") && !results[0].match_context.contains("**"), "{}", results[0].match_context);
     }
 
     #[tokio::test]

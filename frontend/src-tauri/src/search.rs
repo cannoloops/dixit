@@ -151,9 +151,13 @@ struct ClassicRow {
     rank: f64,
 }
 
-pub async fn search_classic(pool: &SqlitePool, q: &str, limit: i64, meeting: Option<&str>) -> Result<Vec<Hit>> {
-    // All words first; if nothing contains all of them, any of them.
+/// `any_word`: when nothing holds all the words, the chunks with any of them (not for the app's
+/// sidebar: it lists by date, and a hundred meetings with one word of five are noise there).
+pub async fn search_classic(pool: &SqlitePool, q: &str, limit: i64, meeting: Option<&str>, any_word: bool) -> Result<Vec<Hit>> {
     for any in [false, true] {
+        if any && !any_word {
+            break;
+        }
         let Some(expr) = fts_query(q, any) else { return Ok(vec![]) };
         let rows: Vec<ClassicRow> = sqlx::query_as(
             "SELECT c.id, c.meeting_id, c.kind, c.start_ms,
@@ -484,21 +488,21 @@ mod tests {
         assert_eq!(sync_text(&p).await.unwrap(), 2);
 
         // accents: "perche" finds "Perché"; the excerpt highlights it and keeps the instant
-        let h = search_classic(&p, "perche", 10, None).await.unwrap();
+        let h = search_classic(&p, "perche", 10, None, true).await.unwrap();
         assert_eq!(h.len(), 1);
         assert_eq!((h[0].meeting_id.as_str(), h[0].start_ms, h[0].kind.as_str()), ("m1", Some(1000), "transcript"));
         assert!(h[0].excerpt.contains("**Perché**"), "{}", h[0].excerpt);
         // phrase: only the note has "piano di rilascio" in that order
-        let h = search_classic(&p, "\"piano di rilascio\"", 10, None).await.unwrap();
+        let h = search_classic(&p, "\"piano di rilascio\"", 10, None, true).await.unwrap();
         assert_eq!((h.len(), h[0].kind.as_str(), h[0].start_ms), (1, "note", Some(9000)));
         // prefix, and the meeting filter
-        assert_eq!(search_classic(&p, "perf", 10, None).await.unwrap().len(), 1);
-        assert_eq!(search_classic(&p, "rilascio", 10, Some("m2")).await.unwrap().len(), 2); // transcript line + note
+        assert_eq!(search_classic(&p, "perf", 10, None, true).await.unwrap().len(), 1);
+        assert_eq!(search_classic(&p, "rilascio", 10, Some("m2"), true).await.unwrap().len(), 2); // transcript line + note
         // all words must match, else any of them does
-        assert_eq!(search_classic(&p, "rilascio luglio", 10, None).await.unwrap()[0].meeting_id, "m1");
-        assert_eq!(search_classic(&p, "rilascio xyzzy", 10, None).await.unwrap().len(), 3);
-        assert!(search_classic(&p, "xyzzy", 10, None).await.unwrap().is_empty());
-        assert!(search_classic(&p, "?!", 10, None).await.unwrap().is_empty());
+        assert_eq!(search_classic(&p, "rilascio luglio", 10, None, true).await.unwrap()[0].meeting_id, "m1");
+        assert_eq!(search_classic(&p, "rilascio xyzzy", 10, None, true).await.unwrap().len(), 3);
+        assert!(search_classic(&p, "xyzzy", 10, None, true).await.unwrap().is_empty());
+        assert!(search_classic(&p, "?!", 10, None, true).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -517,12 +521,12 @@ mod tests {
         // a speaker rename changes the stamp too
         sqlx::query("UPDATE transcripts SET speaker = 'Neri'").execute(&p).await.unwrap();
         assert_eq!(sync_text(&p).await.unwrap(), 1);
-        assert_eq!(search_classic(&p, "Neri", 10, None).await.unwrap().len(), 1);
+        assert_eq!(search_classic(&p, "Neri", 10, None, true).await.unwrap().len(), 1);
 
         // deleted meeting: chunks and index rows go (FTS included)
         sqlx::query("DELETE FROM meetings").execute(&p).await.unwrap();
         sync_text(&p).await.unwrap();
-        assert!(search_classic(&p, "ciao", 10, None).await.unwrap().is_empty());
+        assert!(search_classic(&p, "ciao", 10, None, true).await.unwrap().is_empty());
         let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM search_fts").fetch_one(&p).await.unwrap();
         assert_eq!(left, 0);
     }
@@ -547,7 +551,7 @@ mod tests {
         assert_eq!(smart.iter().map(|h| h.start_ms.unwrap()).collect::<Vec<_>>(), [1000, 10_000]); // 0.0 is under the floor
         assert!(smart[0].score > smart[1].score);
 
-        let classic = search_classic(&p, "performance", 10, None).await.unwrap();
+        let classic = search_classic(&p, "performance", 10, None, true).await.unwrap();
         assert_eq!(classic.len(), 1);
         let hybrid = fuse(vec![classic, smart], 10);
         // The chunk found by both lists beats the one found by one list only.
