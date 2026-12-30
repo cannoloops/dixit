@@ -6,40 +6,47 @@
   "sections": [
     {
       "title": "Sprint",
+      "title_it": "Sprint",
       "instruction": "Sprint name/number and date range only if stated, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendance",
+      "title_it": "Partecipanti",
       "instruction": "Names of the participants as they appear in the transcript",
       "format": "list"
     },
     {
       "title": "Start Doing",
+      "title_it": "Da iniziare",
       "instruction": "Actions or experiments to start next sprint",
       "format": "list",
       "item_format": "| **Idea** | **Proposer** |\n| --- | --- |"
     },
     {
       "title": "Stop Doing",
+      "title_it": "Da smettere",
       "instruction": "Practices to stop",
       "format": "list",
       "item_format": "| **Practice** | **Reason** |\n| --- | --- |"
     },
     {
       "title": "Continue Doing",
+      "title_it": "Da continuare",
       "instruction": "Practices to continue",
       "format": "list",
       "item_format": "| **Practice** | **Notes** |\n| --- | --- |"
     },
     {
       "title": "Action Items",
+      "title_it": "Azioni",
       "instruction": "Concrete experiments with owners, due date and success metric; any field not stated is 'Not stated'",
       "format": "list",
       "item_format": "| **Owner** | **Task** | **Due Date** | **Success Metric** |\n| --- | --- | --- | --- |"
     },
     {
       "title": "Notes & Votes",
+      "title_it": "Note e voti",
       "instruction": "Summary of the discussion and top-voted items if votes were taken",
       "format": "paragraph"
     }

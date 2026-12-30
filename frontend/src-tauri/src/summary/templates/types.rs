@@ -6,6 +6,11 @@ pub struct TemplateSection {
     /// Section title (e.g., "Summary", "Action Items")
     pub title: String,
 
+    /// Dixit: the title in Italian. With it an Italian summary gets this heading instead of the
+    /// model's translation ("Topics Discussed" came out in four spellings, two of them wrong).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_it: Option<String>,
+
     /// Instruction for the LLM on what to extract/include
     pub instruction: String,
 
@@ -129,6 +134,7 @@ mod tests {
             sections: vec![
                 TemplateSection {
                     title: "Summary".to_string(),
+                    title_it: None,
                     instruction: "Provide a summary".to_string(),
                     format: "paragraph".to_string(),
                     item_format: None,
@@ -163,6 +169,7 @@ mod tests {
             sections: vec![
                 TemplateSection {
                     title: "Test".to_string(),
+                    title_it: None,
                     instruction: "Test".to_string(),
                     format: "invalid".to_string(),
                     item_format: None,

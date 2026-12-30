@@ -216,6 +216,41 @@ fn translation_system_prompt(target_language: &str) -> String {
     )
 }
 
+/// The text of a line that is only a heading: `**Title**`, `## Title` or `## **Title**`.
+fn heading_text(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let after_hashes = t.trim_start_matches('#');
+    let is_hash_heading = after_hashes.len() < t.len() && after_hashes.starts_with(' ');
+    let inner = match after_hashes.trim().strip_prefix("**").and_then(|x| x.strip_suffix("**")) {
+        Some(bold) => bold,
+        None if is_hash_heading => after_hashes,
+        None => return None,
+    };
+    let inner = inner.trim();
+    (!inner.is_empty() && !inner.contains(['*', '|'])).then_some(inner)
+}
+
+/// Puts the template's Italian section titles in place of the ones the model translated.
+/// The translation keeps the structure, so the n-th heading of the two documents is the same
+/// section; when the headings do not line up the translation is left as it is.
+fn italian_section_titles(english: &str, translated: &str, template: &Template) -> String {
+    let english_heads: Vec<&str> = english.lines().filter_map(heading_text).collect();
+    if english_heads.len() != translated.lines().filter_map(heading_text).count() {
+        return translated.to_string();
+    }
+    let mut heads = english_heads.into_iter();
+    let lines: Vec<String> = translated
+        .lines()
+        .map(|line| {
+            let Some(was) = heading_text(line) else { return line.to_string() };
+            let english = heads.next().unwrap_or_default();
+            let fixed = template.sections.iter().find(|s| s.title.eq_ignore_ascii_case(english)).and_then(|s| s.title_it.as_deref());
+            fixed.map_or_else(|| line.to_string(), |title| line.replacen(was, title, 1))
+        })
+        .collect();
+    lines.join("\n") + if translated.ends_with('\n') { "\n" } else { "" }
+}
+
 fn build_chunk_summary_user_prompt(chunk: &str) -> String {
     format!(
         "{ENGLISH_BASE_SUMMARY_INSTRUCTION}\n\nProvide a concise but comprehensive summary of the following transcript chunk. Capture all key points, decisions, action items, activity status, requirements, open questions, and mentioned individuals. Keep names, dates and figures exactly as stated and never add any that are not in the text. Do not include reasoning, self-correction, or meta-commentary — output only the summary content.\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
@@ -536,7 +571,11 @@ pub(crate) async fn generate_meeting_summary(
                 .await
                 .map_err(|error| format!("Translation to {language} failed: {error}"))?;
                 reasoning_stripped |= translated.reasoning_stripped;
-                (translated.markdown, false)
+                let markdown = match language {
+                    "Italian" => italian_section_titles(&english_markdown, &translated.markdown, template),
+                    _ => translated.markdown,
+                };
+                (markdown, false)
             }
             FinalLanguageAction::NormalizeEnglish => {
                 let (normalized, fallback) = english_markdown_after_normalization_result(
@@ -697,6 +736,33 @@ mod tests {
 
         assert!(prompt.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("<summaries>"));
+    }
+
+    /// Every built-in template names its sections in Italian, and an Italian summary carries
+    /// exactly those names whatever the model wrote in their place.
+    #[test]
+    fn italian_summaries_get_the_template_section_titles() {
+        let template = crate::summary::templates::get_template("analisi").unwrap();
+        let english = "# Analysis of the batch\n\n**Context**\n\nText.\n\n**Topics Discussed**\n\n- **Batch:** x\n\n## Open Questions\n\n| **Question** | **Who answers** |\n";
+        let translated = "# Analisi del lotto\n\n**Contesto della sessione**\n\nTesto.\n\n**Argomenti Discorsi**\n\n- **Lotto:** x\n\n## Domande Aperte\n\n| **Domanda** | **Chi risponde** |\n";
+        assert_eq!(
+            italian_section_titles(english, translated, &template),
+            "# Analisi del lotto\n\n**Contesto**\n\nTesto.\n\n**Argomenti discussi**\n\n- **Lotto:** x\n\n## Domande aperte\n\n| **Domanda** | **Chi risponde** |\n"
+        );
+        // A heading lost in translation: nothing can be paired, the text stays as it came.
+        let broken = "**Contesto**\n\nTesto.\n";
+        assert_eq!(italian_section_titles(english, broken, &template), broken);
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "json") {
+                let t: Template = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for s in &t.sections {
+                    assert!(s.title_it.as_deref().is_some_and(|x| !x.trim().is_empty()), "{}: '{}' has no Italian title", path.display(), s.title);
+                }
+            }
+        }
     }
 
     #[test]

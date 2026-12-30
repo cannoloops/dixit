@@ -6,38 +6,45 @@
   "sections": [
     {
       "title": "Meeting Metadata",
+      "title_it": "Dati della riunione",
       "instruction": "Date, time, modality and account manager only if stated, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendees",
+      "title_it": "Partecipanti",
       "instruction": "Client and vendor attendees with roles",
       "format": "list"
     },
     {
       "title": "Client Goals & Success Criteria",
+      "title_it": "Obiettivi del cliente e criteri di successo",
       "instruction": "What the client wants to achieve and how success will be measured",
       "format": "paragraph"
     },
     {
       "title": "Agreed Deliverables",
+      "title_it": "Consegne concordate",
       "instruction": "Deliverables, owners, and due dates",
       "format": "list",
       "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
     },
     {
       "title": "Commercial Terms Discussed",
+      "title_it": "Condizioni commerciali discusse",
       "instruction": "Pricing, SLAs, payment terms or contract items exactly as discussed; never estimate or round figures",
       "format": "paragraph"
     },
     {
       "title": "Risks & Concerns",
+      "title_it": "Rischi e dubbi",
       "instruction": "Client concerns, blockers, or escalation items",
       "format": "list",
       "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
     },
     {
       "title": "Next Steps",
+      "title_it": "Prossimi passi",
       "instruction": "Actions, owners, and due dates",
       "format": "list",
       "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
