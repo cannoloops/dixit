@@ -223,8 +223,9 @@ mod match_context_tests {
     #[test]
     fn the_context_of_a_match_is_cut_between_characters() {
         let filler = "perché è più così 🙂 ".repeat(12);
-        for shift in 0..6 {
-            let transcript = format!("{}{filler}il budget{filler}", "à".repeat(shift));
+        for shift in 0..27 {
+            let pad = "a".repeat(shift);
+            let transcript = format!("{filler}{pad}il budget{pad}{filler}");
             let context = TranscriptsRepository::get_match_context(&transcript, "BUDGET");
             assert!(context.contains("il budget"), "{context}");
             assert!(context.starts_with("...") && context.ends_with("..."));
