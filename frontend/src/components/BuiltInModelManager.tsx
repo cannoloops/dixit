@@ -9,6 +9,16 @@ import { formatSummaryModelSizeLabelFromMb } from '@/lib/onboarding-summary-mode
 import { t } from '@/i18n/models';
 import { ModelList, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
 
+// The Rust list is Italian only; a model missing here shows the Rust text.
+const DESCRIPTIONS: Record<string, Parameters<typeof t>[0] | undefined> = {
+  'gemma4:e4b': 'descGemma4E4b',
+  'gemma4:26b-a4b': 'descGemma426b',
+  'qwen3.5:2b': 'descQwen2b',
+  'qwen3.5:4b': 'descQwen4b',
+  'gemma3:4b': 'descGemma34b',
+  'gemma3:1b': 'descGemma31b',
+};
+
 interface ModelInfo {
   name: string;
   display_name: string;
@@ -294,7 +304,8 @@ export function BuiltInModelManager({
         <ModelList>
           {models.map((model) => {
             const sizeLabel = formatSummaryModelSizeLabelFromMb(model.size_mb);
-            const detail = [model.description, t('contextTokens', { count: model.context_size })]
+            const description = DESCRIPTIONS[model.name];
+            const detail = [description ? t(description) : model.description, t('contextTokens', { count: model.context_size })]
               .filter(Boolean)
               .join(' · ');
             const state = toRowState(model);
