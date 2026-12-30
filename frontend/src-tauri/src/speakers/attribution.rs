@@ -251,7 +251,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
                         Ok(v) => {
                             voices = v;
                             let json = serde_json::json!({ "segments": d["segments"], "voices": voices });
-                            std::fs::write(&diarization_path, serde_json::to_string_pretty(&json)?)?;
+                            super::write_atomic(&diarization_path, serde_json::to_string_pretty(&json)?)?;
                         }
                         Err(e) => log::warn!("No voice prints for {}: {e:#}", folder.display()),
                     }
@@ -266,7 +266,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
                 // so a later rerun (with the speaker model available) can still cluster.
                 if complete {
                     let json = serde_json::json!({ "segments": infos, "voices": voices });
-                    std::fs::write(&diarization_path, serde_json::to_string_pretty(&json)?)?;
+                    super::write_atomic(&diarization_path, serde_json::to_string_pretty(&json)?)?;
                     for track in [MIC_TRACK, SYS_TRACK] {
                         let _ = std::fs::remove_file(folder.join(track));
                     }

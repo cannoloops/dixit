@@ -71,6 +71,16 @@ fn is_busy(folder: &Path) -> bool {
 /// more on release, so a rename or a note that arrived during its own attribution is not lost.
 static RERUN: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+/// Writes through a temporary file and a rename: a crash or a full disk halfway leaves the
+/// previous file, not a truncated one (a cut `diarization.json` meant clustering the call again
+/// with the speaker tracks already deleted).
+pub(crate) fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    std::fs::write(&tmp, contents)?;
+    std::fs::rename(&tmp, path)
+}
+
 /// True when `folder` is busy: the attribution asked now is left to whoever holds it.
 fn defer_if_busy(folder: &Path) -> bool {
     let busy = is_busy(folder);
@@ -378,7 +388,7 @@ pub async fn speakers_rename<R: Runtime>(app: AppHandle<R>, meeting_id: String, 
         *v = to.clone();
     }
     renames.insert(from, to);
-    std::fs::write(&path, serde_json::json!({ "renames": renames }).to_string()).map_err(|e| e.to_string())?;
+    write_atomic(&path, serde_json::json!({ "renames": renames }).to_string()).map_err(|e| e.to_string())?;
     if folder.join("transcripts.json").exists() {
         // The view already shows the new name from the DB; `speakers-updated` follows the rerun.
         tauri::async_runtime::spawn(async move {
@@ -478,6 +488,20 @@ mod tests {
         drop(busy);
         assert!(take_rerun(folder), "whoever held the meeting runs it once");
         assert!(!take_rerun(folder));
+    }
+
+    #[test]
+    fn a_write_that_fails_halfway_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("diarization.json");
+        write_atomic(&path, "first").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        assert!(!dir.path().join("diarization.json.tmp").exists());
+
+        // The temporary file cannot be written (as with a full disk).
+        std::fs::create_dir(dir.path().join("diarization.json.tmp")).unwrap();
+        assert!(write_atomic(&path, "second").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
     }
 
     #[test]

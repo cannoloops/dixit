@@ -56,7 +56,7 @@ pub fn native_offset(folder: &Path) -> Option<f64> {
 fn write_json(path: &Path, value: &impl serde::Serialize) {
     match serde_json::to_string_pretty(value) {
         Ok(s) => {
-            if let Err(e) = std::fs::write(path, s) {
+            if let Err(e) = crate::speakers::write_atomic(path, s) {
                 log::warn!("Could not write {}: {e}", path.display());
             }
         }
