@@ -112,6 +112,8 @@ pub struct RecordingState {
     recoverable_error_count: AtomicU32,
     /// Set when the errors, not a stop, ended the capture; read once by the error callback.
     capture_lost: AtomicBool,
+    /// When the microphone last delivered samples (silence counts: it is the stream that lives).
+    last_mic_chunk: Mutex<Option<Instant>>,
     last_error: Mutex<Option<AudioError>>,
     error_callback: Mutex<Option<Box<dyn Fn(&AudioError) + Send + Sync>>>,
 
@@ -137,6 +139,7 @@ impl RecordingState {
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
             capture_lost: AtomicBool::new(false),
+            last_mic_chunk: Mutex::new(None),
             last_error: Mutex::new(None),
             error_callback: Mutex::new(None),
             stats: Mutex::new(RecordingStats::default()),
@@ -238,7 +241,16 @@ impl RecordingState {
         *self.audio_sender.lock().unwrap() = Some(sender);
     }
 
+    /// No samples from the microphone for at least `quiet`: its stream is not running (a
+    /// device that went away for a moment leaves it paused), whatever the device list says.
+    pub fn mic_stream_stalled(&self, now: Instant, quiet: std::time::Duration) -> bool {
+        self.last_mic_chunk.lock().unwrap().map_or(true, |last| now.saturating_duration_since(last) >= quiet)
+    }
+
     pub fn send_audio_chunk(&self, chunk: AudioChunk) -> Result<()> {
+        if chunk.device_type == DeviceType::Microphone {
+            *self.last_mic_chunk.lock().unwrap() = Some(Instant::now());
+        }
         // Don't send audio chunks when paused
         if self.is_paused() {
             return Ok(()); // Silently discard chunks while paused
@@ -419,6 +431,7 @@ impl Default for RecordingState {
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
             capture_lost: AtomicBool::new(false),
+            last_mic_chunk: Mutex::new(None),
             last_error: Mutex::new(None),
             error_callback: Mutex::new(None),
             stats: Mutex::new(RecordingStats::default()),
@@ -447,6 +460,21 @@ mod tests {
         let state = RecordingState::new();
         state.start_recording().unwrap();
         state
+    }
+
+    #[test]
+    fn a_microphone_that_delivers_nothing_is_seen_even_while_paused() {
+        let state = recording_state();
+        let quiet = std::time::Duration::from_secs(3);
+        assert!(state.mic_stream_stalled(Instant::now(), quiet), "nothing ever came");
+        let chunk = |device_type| AudioChunk { data: vec![0.0; 480], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type };
+        let _ = state.send_audio_chunk(chunk(DeviceType::System));
+        assert!(state.mic_stream_stalled(Instant::now(), quiet), "the others' audio is not the microphone");
+        state.pause_recording().unwrap();
+        let _ = state.send_audio_chunk(chunk(DeviceType::Microphone)); // discarded, but it came
+        let now = Instant::now();
+        assert!(!state.mic_stream_stalled(now, quiet));
+        assert!(state.mic_stream_stalled(now + quiet, quiet));
     }
 
     #[test]

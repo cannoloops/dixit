@@ -1752,6 +1752,22 @@ async fn do_mic_swap(device_name: &str, session: &Arc<super::RecordingState>) ->
     Ok(())
 }
 
+/// No samples from the microphone for this long: its stream is not running.
+const MIC_STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The microphone is gone and Dixit could not get one back: said with a system notification,
+/// the window (where the toast of these events shows) is usually hidden during a call.
+fn notify_microphone_lost<R: Runtime>(app: &AppHandle<R>) {
+    crate::autopilot::notify(
+        app,
+        crate::i18n::tr("Dixit non sente più il tuo microfono", "Dixit can no longer hear your microphone"),
+        crate::i18n::tr(
+            "La registrazione continua senza la tua voce: ferma e riavvia la registrazione per riprenderla.",
+            "The recording goes on without your voice: stop and start it again to get it back.",
+        ),
+    );
+}
+
 /// Background processor for device monitor events during a recording session.
 ///
 /// The ONLY mid-recording mic switch that is allowed is the fallback from a
@@ -1799,10 +1815,29 @@ fn spawn_device_event_processor<R: Runtime>(
                     }
                 }
                 DeviceEvent::DeviceReconnected { ref device_name, ref device_type } => {
-                    // Per product decision: once we have fallen back to the
-                    // built-in mic we stay there for the rest of the meeting.
-                    // This is intentional — just log and do nothing.
-                    info!("[DEVICE_EVENTS] Device reconnected: '{}' ({:?}) — staying on current mic (fallback is sticky)", device_name, device_type);
+                    info!("[DEVICE_EVENTS] Device reconnected: '{}' ({:?})", device_name, device_type);
+                    // After a fallback Dixit stays on the mic it fell back to (product
+                    // decision). But a mic that went away for a moment, too short for the
+                    // fallback, comes back with its stream paused for good: silence until the
+                    // end of the call. Its stream is opened again, only if nothing is coming
+                    // from it: a microphone that works is never touched.
+                    if matches!(device_type, DeviceMonitorType::Microphone) {
+                        let (name, app, session) = (device_name.clone(), app.clone(), session.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(MIC_STALL).await; // a live stream delivers within this
+                            let still_ours = session.get_microphone_device().is_some_and(|d| d.name == name);
+                            if !session_live(&session) || !still_ours || !session.mic_stream_stalled(std::time::Instant::now(), MIC_STALL) {
+                                return;
+                            }
+                            warn!("[DEVICE_EVENTS] '{name}' is back but delivers nothing: opening its stream again");
+                            if let Err(e) = perform_mic_hot_swap_task(name.clone(), &session, app.clone()).await {
+                                error!("[DEVICE_EVENTS] Stream of '{name}' not reopened: {e}");
+                                if session_live(&session) {
+                                    notify_microphone_lost(&app);
+                                }
+                            }
+                        });
+                    }
                 }
                 DeviceEvent::DeviceListChanged => {
                     debug!("[DEVICE_EVENTS] Device list changed");
@@ -1902,6 +1937,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
             );
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                notify_microphone_lost(&app);
                 let _ = app.emit(
                     "mic-recovery-exhausted",
                     serde_json::json!({ "device_name": disconnected_name }),
@@ -1937,6 +1973,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                    notify_microphone_lost(&app);
                     let _ = app.emit(
                         "mic-recovery-exhausted",
                         serde_json::json!({ "device_name": disconnected_name }),
@@ -1955,6 +1992,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                    notify_microphone_lost(&app);
                     let _ = app.emit(
                         "mic-recovery-exhausted",
                         serde_json::json!({ "device_name": disconnected_name }),
@@ -2033,6 +2071,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
             }
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                notify_microphone_lost(&app);
                 let _ = app.emit(
                     "mic-recovery-exhausted",
                     serde_json::json!({ "device_name": disconnected_name }),
