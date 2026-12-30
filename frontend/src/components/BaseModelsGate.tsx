@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { locale } from '@/i18n';
 import { t } from '@/i18n/onboarding';
+import { toast } from 'sonner';
 
 const gb = (bytes: number) =>
   `${(bytes / 1e9).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
@@ -70,7 +71,12 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
     });
     invoke<number>('base_models_missing_bytes')
       .then(setMissing)
-      .catch(() => setMissing(0)); // never lock the app out on an unexpected failure
+      .catch((e) => {
+        // Never lock the app out on an unexpected failure, but say that models may be missing.
+        console.error('Failed to check the models:', e);
+        toast.error(t('modelsCheckFailed'), { description: String(e) });
+        setMissing(0);
+      });
     return () => {
       unlisten.then((fn) => fn());
     };

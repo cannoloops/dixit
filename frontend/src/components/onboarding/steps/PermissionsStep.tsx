@@ -29,9 +29,20 @@ export function PermissionsStep() {
       .catch(console.error);
   }, []);
 
+  // macOS grants Accessibility in System Settings, whenever the user gets there.
+  useEffect(() => {
+    if (accessibility === 'authorized') return;
+    const timer = setInterval(() => {
+      invoke<boolean>('autopilot_request_accessibility', { prompt: false })
+        .then((ok) => ok && setAccessibility('authorized'))
+        .catch(console.error);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [accessibility]);
+
   const handleAccessibilityAction = async () => {
     await invoke<boolean>('autopilot_request_accessibility', { prompt: true });
-    // macOS grants it in System Settings; re-check shortly after.
+    // Still missing after a few seconds: show where to fix it.
     setTimeout(async () => {
       const ok = await invoke<boolean>('autopilot_request_accessibility', { prompt: false });
       setAccessibility(ok ? 'authorized' : 'denied');
@@ -44,6 +55,7 @@ export function PermissionsStep() {
       await invoke('autopilot_save_settings', { settings: { ...current, user_display_name: displayName.trim() } });
     } catch (error) {
       console.error('[PermissionsStep] Failed to save display name:', error);
+      toast.error(t('nameNotSaved'), { description: String(error) });
     }
   };
 
