@@ -7,24 +7,17 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import type { TranscriptionErrorPayload } from '@/services/transcriptService';
 
 export type ModalType =
-  | 'modelSettings'
-  | 'deviceSettings'
   | 'languageSettings'
   | 'modelSelector'
-  | 'errorAlert'
   | 'chunkDropWarning';
 
 interface ModalState {
-  modelSettings: boolean;
-  deviceSettings: boolean;
   languageSettings: boolean;
   modelSelector: boolean;
-  errorAlert: boolean;
   chunkDropWarning: boolean;
 }
 
 interface ModalMessages {
-  errorAlert: string;
   chunkDropWarning: string;
   modelSelector: string;
 }
@@ -49,17 +42,13 @@ interface UseModalStateReturn {
 export function useModalState(transcriptModelConfig?: TranscriptModelProps): UseModalStateReturn {
   // Modal visibility state
   const [modals, setModals] = useState<ModalState>({
-    modelSettings: false,
-    deviceSettings: false,
     languageSettings: false,
     modelSelector: false,
-    errorAlert: false,
     chunkDropWarning: false,
   });
 
   // Modal messages
   const [messages, setMessages] = useState<ModalMessages>({
-    errorAlert: '',
     chunkDropWarning: '',
     modelSelector: '',
   });
@@ -69,7 +58,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: true }));
 
     // Set message if provided
-    if (message && (name === 'errorAlert' || name === 'chunkDropWarning' || name === 'modelSelector')) {
+    if (message && (name === 'chunkDropWarning' || name === 'modelSelector')) {
       setMessages(prev => ({ ...prev, [name]: message }));
     }
   }, []);
@@ -79,7 +68,7 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
     setModals(prev => ({ ...prev, [name]: false }));
 
     // Clear message when closing
-    if (name === 'errorAlert' || name === 'chunkDropWarning' || name === 'modelSelector') {
+    if (name === 'chunkDropWarning' || name === 'modelSelector') {
       setMessages(prev => ({ ...prev, [name]: '' }));
     }
   }, []);
@@ -87,15 +76,11 @@ export function useModalState(transcriptModelConfig?: TranscriptModelProps): Use
   // Hide all modals
   const hideAllModals = useCallback(() => {
     setModals({
-      modelSettings: false,
-      deviceSettings: false,
       languageSettings: false,
       modelSelector: false,
-      errorAlert: false,
       chunkDropWarning: false,
     });
     setMessages({
-      errorAlert: '',
       chunkDropWarning: '',
       modelSelector: '',
     });

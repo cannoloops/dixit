@@ -101,18 +101,11 @@ export const t = makeT({
     // Settings dialogs on the live page
     preferences: 'Preferenze',
     summaryModel: 'Modello per i riassunti',
-    builtinAi: 'AI integrata',
     ollamaModels: 'Modelli Ollama disponibili',
-    modelModified: 'Modificato {date}',
     done: 'Fatto',
-    audioDevices: 'Dispositivi audio',
-    devicesSelected: 'Dispositivi selezionati',
-    devicesSelectedDesc: 'Microfono: {mic}. Audio di sistema: {system}.',
-    defaultDevice: 'Predefinito',
     transcriptionModel: 'Modello di trascrizione',
     showConfidence: "Mostra l'affidabilità",
     showConfidenceHint: "Passa sull'orario di una riga per vedere quanto è affidabile la sua trascrizione.",
-    recordingStopped: 'Registrazione interrotta',
     chunkDropTitle: 'La trascrizione è in ritardo',
 
     // Recovery
@@ -267,18 +260,11 @@ export const t = makeT({
 
     preferences: 'Preferences',
     summaryModel: 'Summary model',
-    builtinAi: 'Built-in AI',
     ollamaModels: 'Available Ollama models',
-    modelModified: 'Modified {date}',
     done: 'Done',
-    audioDevices: 'Audio devices',
-    devicesSelected: 'Devices selected',
-    devicesSelectedDesc: 'Microphone: {mic}. System audio: {system}.',
-    defaultDevice: 'Default',
     transcriptionModel: 'Transcription model',
     showConfidence: 'Show confidence',
     showConfidenceHint: "Hover a line's time to see how reliable its transcription is.",
-    recordingStopped: 'Recording stopped',
     chunkDropTitle: 'Transcription is falling behind',
 
     recoveredTitle: 'Meeting recovered',

@@ -45,7 +45,6 @@ export const t = makeT({
     modelReady: '{name} pronto',
     modelReadyDescription: "Modello scaricato e pronto all'uso",
     downloadFailedTitle: 'Download di {name} non riuscito',
-    downloadFailedFallback: 'Download non riuscito',
     downloadCancelled: 'Download di {name} annullato',
     downloadCompletedBeforeCancel: "Download di {name} completato prima dell'annullamento",
     cancellingTitle: 'Annullamento di {name}…',
@@ -175,7 +174,6 @@ export const t = makeT({
     progressPercent: 'Avanzamento: {percent}%',
     loadOllamaFailed: 'Impossibile caricare i modelli di Ollama',
     connectionTestFailed: 'Prova di connessione non riuscita',
-    loadOpenRouterFailed: 'Impossibile caricare i modelli di OpenRouter',
     loadBuiltinFailed: 'Impossibile caricare i modelli IA integrati',
 
     // Legacy database import
@@ -227,7 +225,6 @@ export const t = makeT({
     modelReady: '{name} ready',
     modelReadyDescription: 'Model downloaded and ready to use',
     downloadFailedTitle: 'Failed to download {name}',
-    downloadFailedFallback: 'Download failed',
     downloadCancelled: 'Download of {name} cancelled',
     downloadCompletedBeforeCancel: '{name} download completed before cancellation',
     cancellingTitle: 'Cancelling {name}…',
@@ -357,7 +354,6 @@ export const t = makeT({
     progressPercent: 'Progress: {percent}%',
     loadOllamaFailed: 'Failed to load Ollama models',
     connectionTestFailed: 'Connection test failed',
-    loadOpenRouterFailed: 'Failed to load OpenRouter models',
     loadBuiltinFailed: 'Failed to load built-in AI models',
 
     // Legacy database import
