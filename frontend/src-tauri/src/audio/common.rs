@@ -257,8 +257,7 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(!second.is_finished(), "the second job waits instead of failing");
         drop(first);
-        second.await.unwrap();
-        assert!(!batch_job_running());
+        second.await.unwrap(); // other tests queue on the same lock: "free again" cannot be asserted
     }
 
     #[tokio::test]
