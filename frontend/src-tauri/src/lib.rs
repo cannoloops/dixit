@@ -494,6 +494,11 @@ pub fn run() {
 
     builder
         .menu(tray::app_menu)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == tray::APP_QUIT_ID {
+                app.exit(0);
+            }
+        })
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
