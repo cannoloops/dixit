@@ -32,6 +32,8 @@ interface TranscriptSearchResult {
   title: string;
   matchContext: string;
   timestamp: string;
+  /** Position of the matching line in the transcript; absent for hits in titles, notes, summaries. */
+  transcriptOffset?: number | null;
 }
 
 interface SummaryPoll {
