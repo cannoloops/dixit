@@ -23,6 +23,24 @@ pub(crate) async fn acquire_batch_job() -> OwnedMutexGuard<()> {
     BATCH_JOB_LOCK.clone().lock_owned().await
 }
 
+/// Waits for the engine like `acquire_batch_job`; None if `cancelled` turns true before the turn
+/// comes, so a job can be called off while it is still in the queue.
+// ponytail: polls a flag every 200 ms; a token per job if batch jobs ever get a real queue.
+pub(crate) async fn acquire_batch_job_unless(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+    let turn = acquire_batch_job();
+    tokio::pin!(turn);
+    loop {
+        tokio::select! {
+            job = &mut turn => return (!cancelled()).then_some(job),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                if cancelled() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 /// A batch job holds the engine right now: nobody else unloads its model.
 pub(crate) fn batch_job_running() -> bool {
     BATCH_JOB_LOCK.try_lock().is_err()
@@ -241,6 +259,22 @@ mod tests {
         drop(first);
         second.await.unwrap();
         assert!(!batch_job_running());
+    }
+
+    #[tokio::test]
+    async fn a_queued_batch_job_can_be_called_off() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let running = acquire_batch_job().await;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let queued = tokio::spawn(async move { acquire_batch_job_unless(|| flag.load(Ordering::SeqCst)).await.is_some() });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!queued.is_finished(), "it waits its turn");
+        cancel.store(true, Ordering::SeqCst);
+        let got_the_engine = tokio::time::timeout(std::time::Duration::from_secs(5), queued).await;
+        assert!(!got_the_engine.expect("called off while the first still runs").unwrap());
+        drop(running);
+        assert!(acquire_batch_job_unless(|| false).await.is_some(), "not cancelled: it gets its turn");
     }
 
     #[tokio::test]
