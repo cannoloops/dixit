@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import type { Transcript } from '@/types';
 import { cn } from '@/lib/utils';
 import { speakerColor, speakerLabel, useMe } from '@/components/dixit';
@@ -74,13 +74,37 @@ export function SpeakerBand({
   const { turns, speakers } = useMemo(() => buildTurns(lines ?? []), [lines]);
   const timed = duration > 0 ? turns.filter((turn) => turn.start !== undefined) : [];
 
+  // Keyboard way through the band: one tab stop, arrows move from turn to turn (hundreds of them).
+  const [picked, setPicked] = useState(0);
+  const current = timed[Math.min(picked, timed.length - 1)];
+  const onKeyDown = (e: KeyboardEvent) => {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step && e.key !== 'Enter') return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(timed.length - 1, picked + step));
+    setPicked(next);
+    onSelectTurn?.(timed[next].id);
+  };
+
   if (speakers.length === 0) return null;
 
   return (
     <section aria-label={t('speakerBand')} className={cn('space-y-1.5', className)}>
       {timed.length > 0 && (
-        <div aria-hidden>
-          <div className="relative h-2.5 w-full overflow-hidden rounded-sm bg-muted">
+        <div aria-hidden={!onSelectTurn}>
+          <div
+            className="relative h-2.5 w-full overflow-hidden rounded-sm bg-muted"
+            {...(onSelectTurn && {
+              role: 'slider',
+              tabIndex: 0,
+              'aria-label': t('speakerBand'),
+              'aria-valuemin': 1,
+              'aria-valuemax': timed.length,
+              'aria-valuenow': timed.indexOf(current) + 1,
+              'aria-valuetext': `${speakerLabel(current.speaker, me)} · ${clock(current.start ?? 0)}`,
+              onKeyDown,
+            })}
+          >
             {timed.map((turn) => {
               const start = turn.start ?? 0;
               const end = Math.max(turn.end ?? start, start);

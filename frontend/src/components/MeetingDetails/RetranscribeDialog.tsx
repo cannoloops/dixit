@@ -312,7 +312,7 @@ export function RetranscribeDialog({
                   <span className="text-sm font-medium">{t('language')}</span>
                 </div>
                 <Select value={selectedLang} onValueChange={setSelectedLang}>
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger className="w-full" aria-label={t('language')}>
                     <SelectValue placeholder={t('chooseLanguage')} />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
@@ -343,7 +343,7 @@ export function RetranscribeDialog({
                 <span className="text-sm font-medium">{t('model')}</span>
               </div>
               <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger className="w-full" aria-label={t('model')}>
                   <SelectValue placeholder={loadingModels ? t('loadingModels') : t('chooseTranscriptionModel')} />
                 </SelectTrigger>
                 <SelectContent>

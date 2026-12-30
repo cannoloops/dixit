@@ -406,6 +406,8 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey)) {
+        // Text fields outside the summary keep their own undo and copy.
+        if (e.target instanceof HTMLInputElement) return;
         if (e.key === 'z') {
           e.preventDefault();
           if (e.shiftKey) {
@@ -413,7 +415,8 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
           } else {
             handleUndo();
           }
-        } else if (e.key === 'c') {
+        } else if (e.key === 'c' && selectedBlocks.length > 1) {
+          // Only a multi-block selection is ours to copy: otherwise the clipboard would be emptied.
           const blockContents = selectedBlocks.map(blockId => {
             for (const [sectionKey, section] of Object.entries(currentSummary)) {
               const block = section.blocks.find(b => b.id === blockId);

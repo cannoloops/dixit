@@ -330,7 +330,7 @@ export function ImportAudioDialog({
                         </div>
                         {!isParakeetModel ? (
                           <Select value={selectedLang} onValueChange={setSelectedLang}>
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full" aria-label={t('language')}>
                               <SelectValue placeholder={t('selectLanguage')} />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
@@ -358,7 +358,7 @@ export function ImportAudioDialog({
                             onValueChange={setSelectedModelKey}
                             disabled={loadingModels}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full" aria-label={t('model')}>
                               <SelectValue placeholder={loadingModels ? t('loadingModels') : t('selectModel')} />
                             </SelectTrigger>
                             <SelectContent>

@@ -786,12 +786,12 @@ const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={() => router.push('/')}
-            aria-label={t('openLive')}
             className={cn(
               'mb-1 flex w-full flex-col items-start gap-1 rounded-sm px-2 py-1.5 text-left transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
               pathname === '/' && 'bg-rail-active'
             )}
           >
+            <span className="sr-only">{t('openLive')}</span>
             {isRecording ? (
               <LiveIndicator onRail className="text-rail-foreground" />
             ) : (
