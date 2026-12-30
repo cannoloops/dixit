@@ -21,6 +21,11 @@ pub struct TemplateSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_format: Option<String>,
 
+    /// The table's header row in Italian (`| **Chi** | **Cosa** |`): Italian summaries get these
+    /// column names instead of the ones the model translated, different every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_format_it: Option<String>,
+
     /// Alternative formatting hint
     #[serde(skip_serializing_if = "Option::is_none")]
     pub example_item_format: Option<String>,
@@ -135,6 +140,7 @@ mod tests {
                 TemplateSection {
                     title: "Summary".to_string(),
                     title_it: None,
+                    item_format_it: None,
                     instruction: "Provide a summary".to_string(),
                     format: "paragraph".to_string(),
                     item_format: None,
@@ -170,6 +176,7 @@ mod tests {
                 TemplateSection {
                     title: "Test".to_string(),
                     title_it: None,
+                    item_format_it: None,
                     instruction: "Test".to_string(),
                     format: "invalid".to_string(),
                     item_format: None,

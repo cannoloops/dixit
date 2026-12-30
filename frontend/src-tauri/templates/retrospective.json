@@ -21,28 +21,32 @@
       "title_it": "Da iniziare",
       "instruction": "Actions or experiments proposed for the next sprint; proposer only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Idea** | **Proposer** |\n| --- | --- |"
+      "item_format": "| **Idea** | **Proposer** |\n| --- | --- |",
+      "item_format_it": "| **Idea** | **Proponente** |"
     },
     {
       "title": "Stop Doing",
       "title_it": "Da smettere",
       "instruction": "Practices the team said to stop; reason only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Practice** | **Reason** |\n| --- | --- |"
+      "item_format": "| **Practice** | **Reason** |\n| --- | --- |",
+      "item_format_it": "| **Pratica** | **Motivo** |"
     },
     {
       "title": "Continue Doing",
       "title_it": "Da continuare",
       "instruction": "Practices the team said to continue",
       "format": "list",
-      "item_format": "| **Practice** | **Notes** |\n| --- | --- |"
+      "item_format": "| **Practice** | **Notes** |\n| --- | --- |",
+      "item_format_it": "| **Pratica** | **Note** |"
     },
     {
       "title": "Action Items",
       "title_it": "Azioni",
       "instruction": "Concrete experiments agreed; owner, due date and success metric only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Owner** | **Task** | **Due Date** | **Success Metric** |\n| --- | --- | --- | --- |"
+      "item_format": "| **Owner** | **Task** | **Due Date** | **Success Metric** |\n| --- | --- | --- | --- |",
+      "item_format_it": "| **Responsabile** | **Compito** | **Scadenza** | **Metrica di successo** |"
     },
     {
       "title": "Notes & Votes",

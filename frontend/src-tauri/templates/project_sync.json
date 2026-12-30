@@ -21,7 +21,8 @@
       "title_it": "Milestone e stato",
       "instruction": "Milestones discussed with status; ETA only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |"
+      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |",
+      "item_format_it": "| **Traguardo** | **Stato** | **Data prevista** |"
     },
     {
       "title": "Progress Summary",
@@ -34,28 +35,32 @@
       "title_it": "Rischi principali e mitigazioni",
       "instruction": "Risks that were raised; impact, mitigation and owner only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |"
+      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |",
+      "item_format_it": "| **Rischio** | **Impatto** | **Mitigazione** | **Responsabile** |"
     },
     {
       "title": "Key Decisions",
       "title_it": "Decisioni",
       "instruction": "Decisions explicitly agreed, with the rationale given in the call; rationale only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Decision** | **Rationale** |\n| --- | --- |"
+      "item_format": "| **Decision** | **Rationale** |\n| --- | --- |",
+      "item_format_it": "| **Decisione** | **Motivazione** |"
     },
     {
       "title": "Action Items",
       "title_it": "Azioni",
       "instruction": "Tasks someone took on; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Owner** | **Task** | **Due Date** |\n| --- | --- | --- |"
+      "item_format": "| **Owner** | **Task** | **Due Date** |\n| --- | --- | --- |",
+      "item_format_it": "| **Responsabile** | **Compito** | **Scadenza** |"
     },
     {
       "title": "Related Documents",
       "title_it": "Documenti collegati",
       "instruction": "Documents, tickets or designs mentioned by name; URLs only if spelled out in the call",
       "format": "list",
-      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |"
+      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |",
+      "item_format_it": "| **Titolo del documento** | **URL** | **Tipo** |"
     }
   ]
 }

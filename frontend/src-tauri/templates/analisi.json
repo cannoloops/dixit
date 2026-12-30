@@ -27,7 +27,8 @@
       "title_it": "Requisiti e regole",
       "instruction": "Requirements, business rules and constraints that emerged. Type is one of: Functional, Non-functional, Business rule, Constraint. Source is who stated it, only if clear from the transcript, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Requirement / Rule** | **Type** | **Source** |\n| --- | --- | --- |"
+      "item_format": "| **Requirement / Rule** | **Type** | **Source** |\n| --- | --- | --- |",
+      "item_format_it": "| **Requisito / Regola** | **Tipo** | **Fonte** |"
     },
     {
       "title": "Decisions",
@@ -40,14 +41,16 @@
       "title_it": "Domande aperte",
       "instruction": "Doubts, missing information and points to clarify. 'Who answers' only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Question** | **Who answers** |\n| --- | --- |"
+      "item_format": "| **Question** | **Who answers** |\n| --- | --- |",
+      "item_format_it": "| **Domanda** | **Chi risponde** |"
     },
     {
       "title": "Next Steps",
       "title_it": "Prossimi passi",
       "instruction": "Agreed follow-ups. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
+      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |",
+      "item_format_it": "| **Chi** | **Cosa** | **Entro quando** |"
     }
   ]
 }

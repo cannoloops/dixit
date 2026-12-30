@@ -45,7 +45,7 @@ pub fn definitions() -> Vec<Value> {
                 "include_notes": {"type": "boolean", "description": "Include the user's notes (default true)"},
                 "include_transcript": {"type": "boolean", "description": "Include the transcript (default true); false for metadata, summary and notes only"},
                 "transcript_offset": {"type": "integer", "description": "First transcript line to return (default 0); continue with `next_transcript_offset` from the reply"},
-                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). In markdown only the first page has the header and the summary: later pages are transcript lines to append"},
+                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). Only the first page (offset 0) carries the summary; in markdown later pages are just transcript lines to append"},
                 "format": {"type": "string", "enum": ["json", "markdown"], "description": "Default json"}
             }, "required": ["id"]},
             "annotations": read_only,
@@ -244,7 +244,10 @@ fn note_json(n: &Note) -> Value {
 
 fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value {
     let mut v = brief_json(&m.brief);
-    v["summary"] = json!(m.summary);
+    // As in markdown, a later page of the transcript does not repeat the summary.
+    if page.is_none_or(|p| p.from == 0) {
+        v["summary"] = json!(m.summary);
+    }
     if let Some(p) = page {
         v["transcript"] = m.lines[p.from..p.to].iter().map(line_json).collect();
         v["transcript_offset"] = json!(p.from);
@@ -345,6 +348,19 @@ fn transcript_markdown(m: &Meeting, include_notes: bool, it: bool, page: &Page, 
         ));
     }
     md
+}
+
+/// The index of the transcript line a hit starts at, as `get_meeting` counts them (None for a
+/// summary). A note sits between two lines and a page holds the notes from its first line on: for
+/// a note it is the line before.
+pub(crate) async fn transcript_offset(pool: &SqlitePool, h: &Hit) -> Result<Option<i64>, sqlx::Error> {
+    let Some(ms) = h.start_ms else { return Ok(None) };
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND ROUND(COALESCE(audio_start_time, 0) * 1000) < ?")
+        .bind(&h.meeting_id)
+        .bind(ms)
+        .fetch_one(pool)
+        .await?;
+    Ok(Some((before - i64::from(h.kind == "note")).max(0)))
 }
 
 /// `line` is the index of the transcript line the hit starts at (None for a summary).
@@ -469,22 +485,7 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
     let meetings = library::briefs(pool).await.map_err(db_err)?;
     let mut results = Vec::with_capacity(hits.len());
     for h in &hits {
-        // Lines come in this order in get_meeting too, so the count is the line's index there.
-        // A note sits between two lines and a page holds the notes from its first line on: the
-        // page to read starts at the line before the note.
-        let line = match h.start_ms {
-            Some(ms) => Some(
-                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND ROUND(COALESCE(audio_start_time, 0) * 1000) < ?")
-                    .bind(&h.meeting_id)
-                    .bind(ms)
-                    .fetch_one(pool)
-                    .await
-                    .map_err(db_err)?
-                    - i64::from(h.kind == "note"),
-            )
-            .map(|line| line.max(0)),
-            None => None,
-        };
+        let line = transcript_offset(pool, h).await.map_err(db_err)?;
         results.push(hit_json(h, &meetings, line));
     }
     Ok(json!({"mode": mode, "warning": warning, "results": results}).to_string())
@@ -683,6 +684,26 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!((results[0].id.as_str(), results[0].title.as_str()), ("a", "SAL portale"));
         assert!(results[0].match_context.contains("credenziali di produzione") && !results[0].match_context.contains("**"), "{}", results[0].match_context);
+        // where to open the meeting: the line the excerpt starts at; a summary has none
+        assert_eq!(results[0].transcript_offset, Some(0));
+        assert_eq!(serde_json::to_value(&results[0]).unwrap()["transcriptOffset"], 0);
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, updated_at, result) VALUES ('b', 'completed', '2026-10-22T08:00:00+00:00', ?)")
+            .bind(json!({"markdown": "**Decisioni**\n\nSi passa al tracciato xml."}).to_string()).execute(&p).await.unwrap();
+        search::sync_text(&p).await.unwrap();
+        let results = crate::api::search_results(&p, "xml").await.unwrap();
+        assert_eq!(results[0].transcript_offset, None);
+        assert!(serde_json::to_value(&results[0]).unwrap().get("transcriptOffset").is_none());
+    }
+
+    #[tokio::test]
+    async fn json_pages_after_the_first_do_not_repeat_the_summary() {
+        let p = fixture().await;
+        let first = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_limit": 1})).await);
+        assert!(first["summary"].as_str().is_some_and(|s| !s.is_empty()), "{first}");
+        let later = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": 1})).await);
+        assert!(later.get("summary").is_none() && later["transcript"].as_array().is_some_and(|t| !t.is_empty()), "{later}");
+        let no_transcript = parse(call(&p, "get_meeting", &json!({"id": "m1", "include_transcript": false})).await);
+        assert!(no_transcript["summary"].as_str().is_some());
     }
 
     #[tokio::test]
