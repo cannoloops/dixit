@@ -273,7 +273,7 @@ fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &
 /// The others in the call are not being recorded: the system audio was asked for and its stream
 /// did not start, or macOS denies it (the tap then opens and delivers silence).
 fn only_the_microphone(system_wanted: bool, system_stream: bool, system_permission: &str) -> bool {
-    system_permission == "denied" || (system_wanted && !system_stream)
+    system_wanted && (system_permission == "denied" || !system_stream)
 }
 
 /// Said once per recording, at its start, and the recording goes on: the window is usually
@@ -306,6 +306,8 @@ pub(crate) fn take_stopped_by_error() -> bool {
 
 /// Both start paths install the same callbacks on a new manager.
 fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
+    // Left set by a recording nobody's session was watching: it must not explain the next stop.
+    STOPPED_BY_ERROR.store(false, Ordering::SeqCst);
     // The errors themselves can end the capture (too many, or one that cannot be recovered):
     // the app would go on saying "recording" with nothing coming in. Stop and save for real, and
     // say so. Weak: the state owns this callback.
@@ -2203,7 +2205,8 @@ pub(crate) mod tests {
         assert!(only_the_microphone(true, false, "authorized"), "the stream did not start");
         assert!(!only_the_microphone(true, true, "authorized"));
         assert!(!only_the_microphone(true, true, "not_determined"), "macOS asks by itself");
-        assert!(!only_the_microphone(false, false, "authorized"), "microphone only by choice");
+        assert!(!only_the_microphone(false, false, "authorized"), "no system audio asked for");
+        assert!(!only_the_microphone(false, false, "denied"));
     }
 
     #[tokio::test]
