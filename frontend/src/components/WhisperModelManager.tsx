@@ -321,8 +321,11 @@ export function ModelManager({
         model: modelName,
         apiKey: null
       });
+      return true;
     } catch (error) {
       console.error('Failed to save model selection:', error);
+      toast.error(t('selectionNotSaved'), { description: String(error) });
+      return false;
     }
   };
 
@@ -396,12 +399,10 @@ export function ModelManager({
   const selectModel = async (modelName: string) => {
     setHasUserSelection(true);
 
+    if (autoSave && !(await saveModelSelection(modelName))) return;
+
     if (onModelSelect) {
       onModelSelect(modelName);
-    }
-
-    if (autoSave) {
-      await saveModelSelection(modelName);
     }
 
     const displayName = getDisplayName(modelName);

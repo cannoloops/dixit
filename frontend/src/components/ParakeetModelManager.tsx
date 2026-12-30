@@ -263,8 +263,11 @@ export function ParakeetModelManager({
         model: modelName,
         apiKey: null
       });
+      return true;
     } catch (error) {
       console.error('Failed to save model selection:', error);
+      toast.error(t('selectionNotSaved'), { description: String(error) });
+      return false;
     }
   };
 
@@ -333,12 +336,10 @@ export function ParakeetModelManager({
   };
 
   const selectModel = async (modelName: string) => {
+    if (autoSave && !(await saveModelSelection(modelName))) return;
+
     if (onModelSelect) {
       onModelSelect(modelName);
-    }
-
-    if (autoSave) {
-      await saveModelSelection(modelName);
     }
 
     const displayInfo = getModelDisplayInfo(modelName);

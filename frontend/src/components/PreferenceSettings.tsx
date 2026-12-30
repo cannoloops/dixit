@@ -9,6 +9,7 @@ import Analytics from "@/lib/analytics"
 import { useConfig, NotificationSettings } from "@/contexts/ConfigContext"
 import { SettingsSection, SettingRow } from "@/components/molecules/form-components/setting-row"
 import { t } from "@/i18n/settings"
+import { toast } from "sonner"
 
 export function PreferenceSettings() {
   const {
@@ -106,6 +107,8 @@ export function PreferenceSettings() {
         });
       } catch (error) {
         console.error('Failed to update notification settings:', error);
+        setNotificationsEnabled(previousNotificationsEnabled);
+        toast.error(t('prefNotSaved'), { description: String(error) });
       }
     };
 
@@ -132,6 +135,7 @@ export function PreferenceSettings() {
       });
     } catch (error) {
       console.error(`Failed to open ${folderType} folder:`, error);
+      toast.error(t('openFolderFailed'), { description: String(error) });
     }
   };
 

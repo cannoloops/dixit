@@ -35,6 +35,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     preferred_system_device: null
   });
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [space, setSpace] = useState<{ total_bytes: number; audio_bytes: number; meetings: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
@@ -44,25 +46,22 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   // Load recording preferences on component mount
   useEffect(() => {
     const loadPreferences = async () => {
+      setLoading(true);
+      setLoadFailed(false);
       try {
         const prefs = await invoke<RecordingPreferences>('get_recording_preferences');
         setPreferences(prefs);
       } catch (error) {
+        // No form with made-up defaults: saving it would overwrite the real preferences.
         console.error('Failed to load recording preferences:', error);
-        // If loading fails, get default folder path
-        try {
-          const defaultPath = await invoke<string>('get_default_recordings_folder_path');
-          setPreferences(prev => ({ ...prev, save_folder: defaultPath }));
-        } catch (defaultError) {
-          console.error('Failed to get default folder path:', defaultError);
-        }
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
     };
 
     loadPreferences();
-  }, []);
+  }, [attempt]);
 
   // Disk space of the recordings (walks the folder: computed once per visit)
   useEffect(() => {
@@ -126,6 +125,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       toast.success(t('prefSaved'));
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
+      setPreferences(preferences);
       toast.error(t('prefNotSaved'));
     }
   };
@@ -135,6 +135,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       await invoke('open_recordings_folder');
     } catch (error) {
       console.error('Failed to open recordings folder:', error);
+      toast.error(t('openFolderFailed'), { description: String(error) });
     }
   };
 
@@ -151,6 +152,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       });
     } catch (error) {
       console.error('Failed to save notification preference:', error);
+      setShowRecordingNotification(!enabled);
       toast.error(t('prefNotSaved'));
     }
   };
@@ -169,6 +171,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       });
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
+      setPreferences(preferences);
       toast.error(t('devicesNotSaved'), {
         description: error instanceof Error ? error.message : String(error)
       });
@@ -182,6 +185,15 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       <div className="animate-pulse">
         <div className="mb-4 h-4 w-1/4 rounded-sm bg-muted"></div>
         <div className="mb-4 h-8 rounded-sm bg-muted"></div>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="flex items-center gap-3" role="alert">
+        <p className="text-sm text-error">{t('loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
       </div>
     );
   }

@@ -82,6 +82,8 @@ function SecondsInput({ id, min, value, onCommit }: { id: string; min: number; v
 export function AutopilotSettings() {
   const [settings, setSettings] = useState<AutopilotSettingsValue | null>(null);
   const [dumping, setDumping] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   // true = listening, false = off, string = why it could not start
   const [mcp, setMcp] = useState<boolean | string>(false);
   const [clientId, setClientId] = useState<string>(CLIENTS[0].id);
@@ -93,13 +95,17 @@ export function AutopilotSettings() {
 
   useEffect(() => {
     const load = () => {
-      invoke<AutopilotSettingsValue>('autopilot_get_settings').then(setSettings).catch(console.error);
+      setLoadFailed(false);
+      invoke<AutopilotSettingsValue>('autopilot_get_settings').then(setSettings).catch((e) => {
+        console.error(e);
+        setLoadFailed(true);
+      });
       refreshMcp();
     };
     load();
     window.addEventListener(MCP_ENABLED_EVENT, load);
     return () => window.removeEventListener(MCP_ENABLED_EVENT, load);
-  }, [refreshMcp]);
+  }, [refreshMcp, attempt]);
 
   const save = async (patch: Partial<AutopilotSettingsValue>) => {
     if (!settings) return;
@@ -109,6 +115,8 @@ export function AutopilotSettings() {
       await invoke('autopilot_save_settings', { settings: next });
     } catch (error) {
       toast.error(t('settingsNotSaved'), { description: String(error) });
+      // Show what is really saved, not what we failed to save.
+      await invoke<AutopilotSettingsValue>('autopilot_get_settings').then(setSettings).catch(console.error);
     }
     refreshMcp();
   };
@@ -124,6 +132,15 @@ export function AutopilotSettings() {
       setDumping(false);
     }
   };
+
+  if (!settings && loadFailed) {
+    return (
+      <div className="flex items-center gap-3" role="alert">
+        <p className="text-sm text-error">{t('loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
+      </div>
+    );
+  }
 
   if (!settings) {
     return (
