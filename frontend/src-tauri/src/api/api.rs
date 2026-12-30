@@ -802,6 +802,7 @@ pub async fn api_delete_meeting<R: Runtime>(
     match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
+            crate::search::kick(); // out of the search results now, not at the next round
             // "kept" (not asked), "trashed", "missing", "busy", "outside", "shared" or "failed".
             let (folder_outcome, folder_error) = if move_folder_to_trash {
                 trash_meeting_folder(&app, folder.as_deref(), shared).await
@@ -1003,6 +1004,7 @@ pub async fn api_save_meeting_title<R: Runtime>(
     match MeetingsRepository::update_meeting_title(pool, &meeting_id, &title).await {
         Ok(true) => {
             log_info!("Successfully saved meeting title");
+            crate::search::kick();
             Ok(serde_json::json!({"message": "Meeting title saved successfully"}))
         }
         Ok(false) => {
