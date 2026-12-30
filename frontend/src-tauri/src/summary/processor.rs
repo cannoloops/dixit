@@ -251,6 +251,69 @@ fn italian_section_titles(english: &str, translated: &str, template: &Template) 
     lines.join("\n") + if translated.ends_with('\n') { "\n" } else { "" }
 }
 
+fn table_cells(row: &str) -> Vec<&str> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    row.strip_suffix('|').unwrap_or(row).split('|').map(str::trim).collect()
+}
+
+fn is_table_separator(row: &str) -> bool {
+    table_cells(row).iter().all(|c| c.contains('-') && c.chars().all(|ch| ch == '-' || ch == ':'))
+}
+
+/// Makes every block of `| … |` rows a real Markdown table: the model often leaves out the
+/// `| --- |` row (then the app shows the pipes as text) and sometimes the header row too.
+/// - separator there but with the wrong number of columns: rewritten;
+/// - no separator and a first row all in bold, followed by rows that are not: that row is the header;
+/// - no separator and a first row of data: the header is the one the template declares for the
+///   section (English: used before the translation), else an empty one. Data never becomes a header.
+/// ponytail: rows are split on every `|`, escaped ones included, and code fences are not skipped.
+pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> String {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let is_row = |line: &str| line.trim_start().starts_with('|');
+    let separator = |columns: usize| format!("|{}", " --- |".repeat(columns));
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 8);
+    let mut section = None;
+    let mut i = 0;
+    while i < lines.len() {
+        if !is_row(lines[i]) {
+            section = heading_text(lines[i]).or(section);
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        }
+        let end = (i..lines.len()).find(|&j| !is_row(lines[j])).unwrap_or(lines.len());
+        let block = &lines[i..end];
+        i = end;
+        let first = table_cells(block[0]);
+        if block.len() > 1 && is_table_separator(block[1]) {
+            out.push(block[0].to_string());
+            out.push(if table_cells(block[1]).len() == first.len() { block[1].to_string() } else { separator(first.len()) });
+            out.extend(block[2..].iter().map(|row| row.to_string()));
+            continue;
+        }
+        let rows = block.iter().filter(|row| !is_table_separator(row)).map(|row| row.to_string());
+        // The model also writes whole rows of data in bold: a header is a bold row followed by one that is not.
+        let all_bold = |row: &str| table_cells(row).iter().all(|c| c.len() > 4 && c.starts_with("**") && c.ends_with("**"));
+        if all_bold(block[0]) && block[1..].iter().any(|row| !is_table_separator(row) && !all_bold(row)) {
+            out.push(block[0].to_string());
+            out.push(separator(first.len()));
+            out.extend(rows.skip(1));
+            continue;
+        }
+        let declared = template
+            .and_then(|t| t.sections.iter().find(|s| section.is_some_and(|h| s.title.eq_ignore_ascii_case(h))))
+            .and_then(|s| s.item_format.as_deref().or(s.example_item_format.as_deref()))
+            .and_then(|format| format.lines().next())
+            .filter(|header| is_row(header));
+        let header = declared.map_or_else(|| format!("|{}", "  |".repeat(first.len())), str::to_string);
+        out.push(separator(table_cells(&header).len()));
+        out.insert(out.len() - 1, header);
+        out.extend(rows);
+    }
+    out.join("\n") + if markdown.ends_with('\n') { "\n" } else { "" }
+}
+
 fn build_chunk_summary_user_prompt(chunk: &str) -> String {
     format!(
         "{ENGLISH_BASE_SUMMARY_INSTRUCTION}\n\nProvide a concise but comprehensive summary of the following transcript chunk. Capture all key points, decisions, action items, activity status, requirements, open questions, and mentioned individuals. Keep names, dates and figures exactly as stated and never add any that are not in the text. Do not include reasoning, self-correction, or meta-commentary — output only the summary content.\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
@@ -560,6 +623,8 @@ pub(crate) async fn generate_meeting_summary(
             (cleaned.markdown, successful_chunk_count, stage_reasoning_stripped)
         };
 
+    // Here the headings are still the template's, so a table without its header gets the declared one.
+    english_markdown = repair_tables(&english_markdown, Some(template));
     let (final_markdown, normalization_fallback) =
         match resolve_final_language_action(summary_language, detected_transcript_language) {
             FinalLanguageAction::Translate(language) => {
@@ -596,7 +661,7 @@ pub(crate) async fn generate_meeting_summary(
         };
 
     Ok(GeneratedMeetingSummary {
-        final_markdown,
+        final_markdown: repair_tables(&final_markdown, None), // the translation can drop the separator again
         english_markdown,
         successful_chunk_count,
         reasoning_stripped,
@@ -737,6 +802,42 @@ mod tests {
         assert!(prompt.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("<summaries>"));
     }
+
+    #[test]
+    fn rows_of_pipes_become_real_tables() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        let good = "**Decisions**\n\n| **A** | **B** |\n| --- | --- |\n| 1 | 2 |\n\nText | with a pipe.\n";
+        assert_eq!(repair_tables(good, Some(&template)), good);
+        // Header there, separator missing or with the wrong number of columns.
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| Rossi | Stima |", None), "| **Chi** | **Cosa** |\n| --- | --- |\n| Rossi | Stima |");
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| --- |\n| Rossi | Stima |", None), "| **Chi** | **Cosa** |\n| --- | --- |\n| Rossi | Stima |");
+        // First row of data: the header of the section's template, never the data.
+        let data_first = "**Activity Status**\n\n| **Portale ordini** | In progress | 80% |\n| **Fatture** | Done | Not stated |\n\n**Next Steps**\n\n| Rossi | Stima | Not stated |\n";
+        let repaired = repair_tables(data_first, Some(&template));
+        assert_eq!(
+            repaired,
+            "**Activity Status**\n\n| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |\n| **Portale ordini** | In progress | 80% |\n| **Fatture** | Done | Not stated |\n\n**Next Steps**\n\n| **Who** | **What** | **By when** |\n| --- | --- | --- |\n| Rossi | Stima | Not stated |\n"
+        );
+        assert_eq!(repair_tables(&repaired, Some(&template)), repaired);
+        // A lone row all in bold is data too (seen in saved summaries).
+        assert_eq!(repair_tables("| **Rossi** | **Scrivere a Bianchi** |", None), "|  |  |\n| --- | --- |\n| **Rossi** | **Scrivere a Bianchi** |");
+        // No template (saved summaries, translated text): an empty header.
+        assert_eq!(repair_tables("**Stato**\n\n| **Portale** | In corso |\n", None), "**Stato**\n\n|  |  |\n| --- | --- |\n| **Portale** | In corso |\n");
+    }
+
+    /// A bold header is how a table is told from its data once the translation has dropped the separator.
+    #[test]
+    fn every_template_table_has_a_bold_header_and_no_invented_participants() {
+        for (id, template) in crate::summary::templates::list_templates() {
+            for section in &template.sections {
+                if let Some(header) = section.item_format.as_deref().and_then(|f| f.lines().next()).filter(|h| h.starts_with('|')) {
+                    assert!(table_cells(header).iter().all(|c| c.starts_with("**") && c.ends_with("**")), "{id} / {}", section.title);
+                }
+                assert!(!section.instruction.contains("end with one item"), "{id} / {}", section.title);
+            }
+        }
+    }
+
 
     /// Every built-in template names its sections in Italian, and an Italian summary carries
     /// exactly those names whatever the model wrote in their place.

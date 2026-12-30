@@ -35,7 +35,7 @@
       "title_it": "Blocchi",
       "instruction": "Impediments raised, with owner and impact only if stated",
       "format": "list",
-      "item_format": "| **Owner** | **Blocker** | Impact |\n| --- | --- | --- |"
+      "item_format": "| **Owner** | **Blocker** | **Impact** |\n| --- | --- | --- |"
     },
     {
       "title": "Notes",

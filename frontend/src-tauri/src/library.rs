@@ -133,7 +133,8 @@ async fn briefs_of(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<Brief>, sq
 pub fn summary_markdown(result: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(result).ok()?;
     let md = match v["markdown"].as_str().map(str::trim).filter(|md| !md.is_empty()) {
-        Some(md) => md.to_string(),
+        // Summaries saved before the tables were repaired at generation are repaired when read.
+        Some(md) => crate::summary::processor::repair_tables(md, None),
         None => {
             let mut lines = Vec::new();
             for block in v["summary_json"].as_array()? {
@@ -258,6 +259,8 @@ mod tests {
     fn summary_markdown_reads_the_result_json() {
         assert_eq!(summary_markdown(r##"{"markdown": "# Titolo\n\nTesto"}"##).as_deref(), Some("# Titolo\n\nTesto"));
         assert_eq!(summary_markdown(r#"{"markdown": "  "}"#), None);
+        // A table saved without its separator row is a table when read.
+        assert_eq!(summary_markdown(r#"{"markdown": "| **Chi** | **Cosa** |\n| Rossi | Stima |"}"#).as_deref(), Some("| **Chi** | **Cosa** |\n| --- | --- |\n| Rossi | Stima |"));
         assert_eq!(summary_markdown("non json"), None);
         // edited in the app and saved without markdown: the blocks' text
         let edited = r#"{"summary_json": [
