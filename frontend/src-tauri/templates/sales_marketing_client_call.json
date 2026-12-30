@@ -27,7 +27,8 @@
       "title_it": "Consegne concordate",
       "instruction": "Deliverables agreed in the call; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
+      "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |",
+      "item_format_it": "| **Consegna** | **Responsabile** | **Scadenza** |"
     },
     {
       "title": "Commercial Terms Discussed",
@@ -40,14 +41,16 @@
       "title_it": "Rischi e dubbi",
       "instruction": "Client concerns, blockers or escalation items that were raised; impact and owner only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
+      "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |",
+      "item_format_it": "| **Dubbio** | **Impatto** | **Responsabile** |"
     },
     {
       "title": "Next Steps",
       "title_it": "Prossimi passi",
       "instruction": "Actions agreed; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
+      "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |",
+      "item_format_it": "| **Responsabile** | **Azione** | **Scadenza** |"
     }
   ]
 }

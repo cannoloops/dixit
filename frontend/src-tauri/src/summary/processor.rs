@@ -314,6 +314,66 @@ pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> Stri
     out.join("\n") + if markdown.ends_with('\n') { "\n" } else { "" }
 }
 
+/// The table blocks of a document: the heading each one sits under and its first line.
+fn table_blocks<'a>(lines: &[&'a str]) -> Vec<(Option<&'a str>, usize)> {
+    let (mut blocks, mut section, mut in_table) = (Vec::new(), None, false);
+    for (i, line) in lines.iter().enumerate() {
+        let row = line.trim_start().starts_with('|');
+        if row && !in_table {
+            blocks.push((section, i));
+        } else if !row {
+            section = heading_text(line).or(section);
+        }
+        in_table = row;
+    }
+    blocks
+}
+
+/// Puts the template's Italian column names (`item_format_it`) on the tables of an Italian summary.
+/// The n-th table of the translation is the n-th of the English text, whose headings are the
+/// template's: that tells the section. Both documents must already have header and separator
+/// rows (`repair_tables`). A header is written only when everything agrees: same number of tables,
+/// a section of the template with the same English header and the same number of columns.
+/// `only_empty`: for summaries already saved, only the headers the repair left empty.
+pub(crate) fn italian_table_headers(english: &str, italian: &str, template: &Template, only_empty: bool) -> String {
+    let (english_lines, mut lines): (Vec<&str>, Vec<String>) = (english.lines().collect(), italian.lines().map(str::to_string).collect());
+    let italian_lines: Vec<&str> = italian.lines().collect();
+    let (english_tables, italian_tables) = (table_blocks(&english_lines), table_blocks(&italian_lines));
+    if english_tables.len() != italian_tables.len() {
+        return italian.to_string();
+    }
+    let plain = |row: &str| table_cells(row).iter().map(|c| c.trim_matches('*').trim().to_lowercase()).collect::<Vec<_>>();
+    for ((section, english_at), (_, at)) in english_tables.into_iter().zip(italian_tables) {
+        let Some(found) = template.sections.iter().find(|s| section.is_some_and(|h| s.title.eq_ignore_ascii_case(h))) else { continue };
+        let declared = found.item_format.as_deref().or(found.example_item_format.as_deref()).and_then(|f| f.lines().next());
+        let (Some(declared), Some(header)) = (declared, found.item_format_it.as_deref()) else { continue };
+        let columns = table_cells(header).len();
+        let was = &italian_lines[at];
+        if plain(english_lines[english_at]) != plain(declared)
+            || table_cells(was).len() != columns
+            || !italian_lines.get(at + 1).is_some_and(|row| is_table_separator(row))
+            || (only_empty && !was.replace('|', "").trim().is_empty())
+        {
+            continue;
+        }
+        lines[at] = header.to_string();
+    }
+    lines.join("\n") + if italian.ends_with('\n') { "\n" } else { "" }
+}
+
+/// The markdown of a saved summary as it is shown: tables repaired, and for an Italian summary
+/// the empty headers filled from the template it was made with (the English text kept beside it
+/// says which). Nothing is rewritten in the database.
+pub(crate) fn saved_markdown_for_reading(result: &serde_json::Value) -> Option<String> {
+    let markdown = repair_tables(result["markdown"].as_str()?, None);
+    let cache = &result["english_cache"];
+    let template = cache["source"]["template_id"].as_str().and_then(|id| crate::summary::templates::get_template(id).ok());
+    Some(match (cache["markdown"].as_str(), template, cache["output_language"].as_str()) {
+        (Some(english), Some(template), Some("Italian")) => italian_table_headers(&repair_tables(english, Some(&template)), &markdown, &template, true),
+        _ => markdown,
+    })
+}
+
 fn build_chunk_summary_user_prompt(chunk: &str) -> String {
     format!(
         "{ENGLISH_BASE_SUMMARY_INSTRUCTION}\n\nProvide a concise but comprehensive summary of the following transcript chunk. Capture all key points, decisions, action items, activity status, requirements, open questions, and mentioned individuals. Keep names, dates and figures exactly as stated and never add any that are not in the text. Do not include reasoning, self-correction, or meta-commentary — output only the summary content.\n\n<transcript_chunk>\n{chunk}\n</transcript_chunk>"
@@ -637,7 +697,12 @@ pub(crate) async fn generate_meeting_summary(
                 .map_err(|error| format!("Translation to {language} failed: {error}"))?;
                 reasoning_stripped |= translated.reasoning_stripped;
                 let markdown = match language {
-                    "Italian" => italian_section_titles(&english_markdown, &translated.markdown, template),
+                    "Italian" => italian_table_headers(
+                        &english_markdown,
+                        &repair_tables(&italian_section_titles(&english_markdown, &translated.markdown, template), None),
+                        template,
+                        false,
+                    ),
                     _ => translated.markdown,
                 };
                 (markdown, false)
@@ -825,6 +890,41 @@ mod tests {
         assert_eq!(repair_tables("**Stato**\n\n| **Portale** | In corso |\n", None), "**Stato**\n\n|  |  |\n| --- | --- |\n| **Portale** | In corso |\n");
     }
 
+    #[test]
+    fn italian_tables_get_the_template_column_names() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        let english = "**Activity Status**\n\n| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |\n| **Portal** | Done | x |\n\n**Next Steps**\n\n| **Who** | **What** | **By when** |\n| --- | --- | --- |\n| Rossi | Estimate | Not stated |\n";
+        let italian = "**Stato delle attività**\n\n| **Attività** | **Status** | **Appunti** |\n| --- | --- | --- |\n| **Portale** | Fatto | x |\n\n**Prossimi passi**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        let fixed = "**Stato delle attività**\n\n| **Attività / Fase** | **Stato** | **Note** |\n| --- | --- | --- |\n| **Portale** | Fatto | x |\n\n**Prossimi passi**\n\n| **Chi** | **Cosa** | **Entro quando** |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        assert_eq!(italian_table_headers(english, italian, &template, false), fixed);
+        // saved summaries: only the empty header, the one the model wrote stays
+        assert_eq!(italian_table_headers(english, italian, &template, true), fixed.replace("| **Attività / Fase** | **Stato** | **Note** |", "| **Attività** | **Status** | **Appunti** |"));
+        // no certainty, no header: another number of tables, of columns, an English header that is not the template's
+        let one_table = "**Prossimi passi**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        assert_eq!(italian_table_headers(english, one_table, &template, true), one_table);
+        let two_columns = italian.replace("|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |", "|  |  |\n| --- | --- |\n| Rossi | Stima |");
+        assert_eq!(italian_table_headers(english, &two_columns, &template, true), two_columns);
+        let other_header = english.replace("| **Who** | **What** | **By when** |", "| **Owner** | **Task** | **Due** |");
+        assert_eq!(italian_table_headers(&other_header, italian, &template, true), italian);
+    }
+
+    /// Shapes taken from saved summaries (texts replaced): the header row missing in both languages,
+    /// and a summary made with sections the template no longer has.
+    #[test]
+    fn saved_summaries_get_their_empty_headers_filled_when_read() {
+        let saved = |english: &str, italian: &str| serde_json::json!({"markdown": italian, "english_cache": {"markdown": english, "output_language": "Italian", "source": {"template_id": "sal_analisi"}}});
+        let english = "# Title\n\n**Activity Status**\n\n| **Module A** | **In progress** | Waiting for the test |\n| **Module B** | **Not started** | Not stated |\n\n**Next Steps**\n\n| **Not stated** | Talk to the supplier | Not stated |\n";
+        let italian = "# Titolo\n\n**Stato Attività**\n\n| **Modulo A** | **In corso** | In attesa del test |\n| **Modulo B** | **Non avviato** | Non indicato |\n\n**Passi Successivi**\n\n| **Non indicato** | Parlare con il fornitore | Non indicato |\n";
+        let read = saved_markdown_for_reading(&saved(english, italian)).unwrap();
+        assert!(read.contains("**Stato Attività**\n\n| **Attività / Fase** | **Stato** | **Note** |\n| --- | --- | --- |\n| **Modulo A** |"), "{read}");
+        assert!(read.contains("**Passi Successivi**\n\n| **Chi** | **Cosa** | **Entro quando** |\n| --- | --- | --- |\n| **Non indicato** |"), "{read}");
+        // "Action Items" is not a section of the template today: the header stays empty
+        let old = saved_markdown_for_reading(&saved("**Action Items**\n\n| Rossi | Write | Friday |\n", "**Elementi di Azione**\n\n| Rossi | Scrivere | Venerdì |\n")).unwrap();
+        assert_eq!(old, "**Elementi di Azione**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Scrivere | Venerdì |\n");
+        // no English text beside it: only the repair
+        assert_eq!(saved_markdown_for_reading(&serde_json::json!({"markdown": "| **A** | **B** |\n| 1 | 2 |"})).unwrap(), "| **A** | **B** |\n| --- | --- |\n| 1 | 2 |");
+    }
+
     /// A bold header is how a table is told from its data once the translation has dropped the separator.
     #[test]
     fn every_template_table_has_a_bold_header_and_no_invented_participants() {
@@ -834,6 +934,11 @@ mod tests {
                     assert!(table_cells(header).iter().all(|c| c.starts_with("**") && c.ends_with("**")), "{id} / {}", section.title);
                 }
                 assert!(!section.instruction.contains("end with one item"), "{id} / {}", section.title);
+                let declared = section.item_format.as_deref().or(section.example_item_format.as_deref()).and_then(|f| f.lines().next()).filter(|h| h.starts_with('|'));
+                if let Some(declared) = declared {
+                    let italian = section.item_format_it.as_deref().unwrap_or_else(|| panic!("{id} / {}: no item_format_it", section.title));
+                    assert_eq!(table_cells(italian).len(), table_cells(declared).len(), "{id} / {}", section.title);
+                }
             }
         }
     }

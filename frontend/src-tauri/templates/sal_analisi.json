@@ -21,14 +21,16 @@
       "title_it": "Stato delle attività",
       "instruction": "One row per activity, phase or deliverable explicitly discussed. Status is one of: Done, In progress, Blocked, Not started. Notes hold what was said about it (percentages, estimates, dates) only if stated",
       "format": "list",
-      "item_format": "| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |"
+      "item_format": "| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |",
+      "item_format_it": "| **Attività / Fase** | **Stato** | **Note** |"
     },
     {
       "title": "Risks and Blockers",
       "title_it": "Rischi e blocchi",
       "instruction": "Risks, delays, dependencies or blockers that were raised, with impact and mitigation only if discussed",
       "format": "list",
-      "item_format": "| **Risk / Blocker** | **Impact** | **Mitigation** |\n| --- | --- | --- |"
+      "item_format": "| **Risk / Blocker** | **Impact** | **Mitigation** |\n| --- | --- | --- |",
+      "item_format_it": "| **Rischio / Blocco** | **Impatto** | **Mitigazione** |"
     },
     {
       "title": "Analysis: Topics Discussed",
@@ -41,14 +43,16 @@
       "title_it": "Analisi: requisiti e regole",
       "instruction": "Requirements, business rules and constraints that emerged. Type is one of: Functional, Non-functional, Business rule, Constraint. Source is who stated it, only if clear, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Requirement / Rule** | **Type** | **Source** |\n| --- | --- | --- |"
+      "item_format": "| **Requirement / Rule** | **Type** | **Source** |\n| --- | --- | --- |",
+      "item_format_it": "| **Requisito / Regola** | **Tipo** | **Fonte** |"
     },
     {
       "title": "Analysis: Open Questions",
       "title_it": "Analisi: domande aperte",
       "instruction": "Doubts, missing information and points to clarify. 'Who answers' only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Question** | **Who answers** |\n| --- | --- |"
+      "item_format": "| **Question** | **Who answers** |\n| --- | --- |",
+      "item_format_it": "| **Domanda** | **Chi risponde** |"
     },
     {
       "title": "Decisions",
@@ -61,7 +65,8 @@
       "title_it": "Prossimi passi",
       "instruction": "Every task someone took on and every agreed follow-up (meetings, deadlines), one row each. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
+      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |",
+      "item_format_it": "| **Chi** | **Cosa** | **Entro quando** |"
     }
   ]
 }

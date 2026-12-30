@@ -134,7 +134,7 @@ pub fn summary_markdown(result: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(result).ok()?;
     let md = match v["markdown"].as_str().map(str::trim).filter(|md| !md.is_empty()) {
         // Summaries saved before the tables were repaired at generation are repaired when read.
-        Some(md) => crate::summary::processor::repair_tables(md, None),
+        Some(md) => crate::summary::processor::saved_markdown_for_reading(&v).map_or_else(|| md.to_string(), |md| md.trim().to_string()),
         None => {
             let mut lines = Vec::new();
             for block in v["summary_json"].as_array()? {

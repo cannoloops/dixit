@@ -33,7 +33,8 @@
       "title_it": "Azioni",
       "instruction": "Every task someone took on. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
+      "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |",
+      "item_format_it": "| **Chi** | **Cosa** | **Entro quando** |"
     },
     {
       "title": "Open Points",

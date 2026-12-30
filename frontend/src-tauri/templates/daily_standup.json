@@ -21,21 +21,24 @@
       "title_it": "Ieri",
       "instruction": "Work each person reported as completed (short bullets); nothing that was not said",
       "format": "list",
-      "example_item_format": "| **Owner** | **Completed Work** |\n| --- | --- |"
+      "example_item_format": "| **Owner** | **Completed Work** |\n| --- | --- |",
+      "item_format_it": "| **Responsabile** | **Lavoro completato** |"
     },
     {
       "title": "Today",
       "title_it": "Oggi",
       "instruction": "Work each person said they plan for today (short bullets); nothing that was not said",
       "format": "list",
-      "example_item_format": "| **Owner** | **Planned Work** |\n| --- | --- |"
+      "example_item_format": "| **Owner** | **Planned Work** |\n| --- | --- |",
+      "item_format_it": "| **Responsabile** | **Lavoro previsto** |"
     },
     {
       "title": "Blockers",
       "title_it": "Blocchi",
       "instruction": "Impediments raised, with owner and impact only if stated",
       "format": "list",
-      "item_format": "| **Owner** | **Blocker** | **Impact** |\n| --- | --- | --- |"
+      "item_format": "| **Owner** | **Blocker** | **Impact** |\n| --- | --- | --- |",
+      "item_format_it": "| **Responsabile** | **Blocco** | **Impatto** |"
     },
     {
       "title": "Notes",
