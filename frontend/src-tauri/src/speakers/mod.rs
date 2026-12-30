@@ -493,14 +493,15 @@ mod tests {
     }
 
     #[test]
-    fn a_write_that_fails_halfway_keeps_the_previous_file() {
+    fn a_write_that_cannot_finish_its_temporary_file_keeps_the_previous_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("diarization.json");
         write_atomic(&path, "first").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
         assert!(!dir.path().join("diarization.json.tmp").exists());
 
-        // The temporary file cannot be written (as with a full disk).
+        // The temporary file cannot be written (as with a full disk): the real file is not
+        // touched. The other half, the rename, is atomic by the file system and not provable here.
         std::fs::create_dir(dir.path().join("diarization.json.tmp")).unwrap();
         assert!(write_atomic(&path, "second").is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");

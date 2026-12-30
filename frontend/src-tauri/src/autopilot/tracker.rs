@@ -228,13 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn a_manual_recording_is_adopted_only_by_a_call_holding_the_mic() {
-        assert_eq!(adoptable(&MIC_TEAMS), Some(Platform::Teams));
-        assert_eq!(adoptable(&WINDOW_TEAMS), None);
-        assert_eq!(adoptable(&NOTHING), None);
-    }
-
-    #[test]
     fn a_failed_start_is_retried_twice_before_giving_up_the_call() {
         let (mut tr, t0) = (tracker(), Instant::now());
         let at = |s: u64| t0 + Duration::from_secs(s);

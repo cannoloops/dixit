@@ -485,6 +485,7 @@ mod tests {
 
     #[test]
     fn the_start_that_loses_neither_replaces_nor_ends_the_session_of_the_winner() {
+        let _flags = crate::audio::recording_commands::tests::FLAGS.blocking_lock();
         let session = |id| Session { id, platform: Platform::Teams, title: "Call".into(), started: Instant::now() };
         end_session();
         assert!(register_session(session(1)), "the automatic start");

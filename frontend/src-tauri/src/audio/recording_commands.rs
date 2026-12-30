@@ -1955,11 +1955,12 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// The tests below move the global recording flags.
-    static FLAGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    /// Held by every test, here and in other modules, that moves the global recording state
+    /// (`IS_RECORDING`, `ROW_EXPECTED`, the autopilot session): they run in parallel otherwise.
+    pub(crate) static FLAGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn exit_is_held_once_for_a_recording() {
@@ -2056,6 +2057,7 @@ mod tests {
 
     #[test]
     fn quitting_right_after_a_stop_still_waits_for_the_meeting_to_be_saved() {
+        let _flags = FLAGS.blocking_lock();
         let stopped = std::time::Instant::now();
         *ROW_EXPECTED.lock().unwrap() = Some(("/rec/2026-12-30 10.00 Call".to_string(), stopped));
         let after = |secs| stopped + std::time::Duration::from_secs(secs);
