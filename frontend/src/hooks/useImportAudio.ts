@@ -4,6 +4,7 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
+import { readPinnedSummaryLanguageDefault } from '@/lib/summary-language-preferences';
 import { userError } from '@/lib/userError';
 import { t } from '@/i18n/recording';
 
@@ -247,6 +248,8 @@ export function useImportAudio({
           language: language || null,
           model: model || null,
           provider: provider || null,
+          // The automatic summary starts before «import-complete»: it needs the pinned language now.
+          summaryLanguage: readPinnedSummaryLanguageDefault(),
         });
       } catch (err: any) {
         isMineRef.current = false;
