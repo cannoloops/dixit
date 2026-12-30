@@ -148,9 +148,9 @@ export function TranscriptPanel({
             isStopping={isStopping}
             partial={partial}
             showConfidence={showConfidenceIndicator}
-            // Only while recording: from the stop on the notes belong to the saved meeting.
-            onEditNote={isRecording && !isStopping && !isProcessingStop ? editRecordingNote : undefined}
-            onDeleteNote={isRecording && !isStopping && !isProcessingStop ? deleteRecordingNote : undefined}
+            // Also after the stop: an edit still open then gets the core's refusal, not silence.
+            onEditNote={editRecordingNote}
+            onDeleteNote={deleteRecordingNote}
           />
         </div>
       )}
