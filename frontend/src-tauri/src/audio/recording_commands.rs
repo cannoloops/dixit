@@ -105,7 +105,7 @@ const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 /// transcription queue, 5 for the audio merge, the rest for capture and models): past this the
 /// tail is stuck, not slow.
 const STOP_TAIL_LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
-/// For the steps that normally take an instant: stopping the capture, unloading a model.
+/// For unloading a model, which normally takes an instant.
 const STOP_STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 const STOP_TAIL_STUCK: &str = "The recording could not be closed in time";
 
@@ -767,14 +767,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     let stop_result = if let Some(mut manager) = manager_for_cleanup {
         // Use FORCE FLUSH to immediately process all accumulated audio - eliminates 30s delay!
         info!("🚀 Using FORCE FLUSH to eliminate pipeline accumulation delays");
-        // A capture that does not let go must not hold the save that follows.
-        let result = match tokio::time::timeout(STOP_STEP_LIMIT, manager.stop_streams_and_force_flush()).await {
-            Ok(result) => result,
-            Err(_) => {
-                warn!("Audio streams not stopped within {:?}, going on with the save", STOP_STEP_LIMIT);
-                Ok(())
-            }
-        };
+        let result = manager.stop_streams_and_force_flush().await;
         // Store manager back for later cleanup
         let manager_for_cleanup = Some(manager);
         (result, manager_for_cleanup)

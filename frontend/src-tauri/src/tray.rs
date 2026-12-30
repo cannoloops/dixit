@@ -37,13 +37,13 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+pub const APP_QUIT_ID: &str = "app_quit";
+
 /// The default app menu with Dixit's own Quit. The predefined one is `terminate:`, which goes
 /// straight to `RunEvent::Exit` and skips the save of a running recording; this one asks for a
 /// normal exit (`APP_QUIT_ID`, handled on the app builder: it must work without the tray too).
 /// ponytail: Dock › Quit, logout and shutdown are still `terminate:`; holding those needs an
 /// `applicationShouldTerminate` delegate.
-pub const APP_QUIT_ID: &str = "app_quit";
-
 pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     let menu = tauri::menu::Menu::default(app)?;
     #[cfg(target_os = "macos")]
