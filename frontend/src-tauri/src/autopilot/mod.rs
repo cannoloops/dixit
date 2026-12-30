@@ -118,11 +118,17 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                 if recording {
                     seen_recording = true;
                 } else if seen_recording {
-                    log::info!("Autopilot: recording stopped by the user, suppressing until the call ends");
+                    let by_error = crate::audio::recording_commands::take_stopped_by_error();
                     if let Some(s) = end_session() {
                         crate::teams::stop_native_in_background(s.id);
                     }
-                    tracker.manual_stop();
+                    if by_error {
+                        log::info!("Autopilot: recording ended by audio errors, starting again if the call goes on");
+                        tracker.recording_lost(Instant::now());
+                    } else {
+                        log::info!("Autopilot: recording stopped by the user, suppressing until the call ends");
+                        tracker.manual_stop();
+                    }
                     seen_recording = false;
                     continue;
                 }

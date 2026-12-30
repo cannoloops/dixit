@@ -296,6 +296,14 @@ fn warn_if_only_the_microphone<R: Runtime>(app: &AppHandle<R>, system_wanted: bo
     }
 }
 
+/// The stop in progress (or just ended) was Dixit's own, after audio errors closed the capture.
+static STOPPED_BY_ERROR: AtomicBool = AtomicBool::new(false);
+
+/// Read once by the autopilot: such a stop is not the user saying "no more for this call".
+pub(crate) fn take_stopped_by_error() -> bool {
+    STOPPED_BY_ERROR.swap(false, Ordering::SeqCst)
+}
+
 /// Both start paths install the same callbacks on a new manager.
 fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
     // The errors themselves can end the capture (too many, or one that cannot be recovered):
@@ -308,6 +316,7 @@ fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut Recordi
             return; // recoverable and still recording: the mic fallback reports its own outcome
         }
         error!("Capture ended by audio errors ({error:?}): stopping and saving the recording");
+        STOPPED_BY_ERROR.store(true, Ordering::SeqCst);
         report_recording_problem(
             &app_for_error,
             crate::i18n::tr("Registrazione interrotta da un errore audio", "Recording interrupted by an audio error"),

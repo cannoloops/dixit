@@ -124,6 +124,14 @@ impl CallTracker {
         self.suppressed = true;
     }
 
+    /// The session's recording ended on its own (audio errors closed the capture), not by the
+    /// user: the call is still on, so it is started again like after a failed start, spaced out
+    /// and counted with the attempts of this call.
+    pub fn recording_lost(&mut self, now: Instant) {
+        self.expecting_stop = true; // this stop is not the user's "no" either
+        self.start_failed(now, true);
+    }
+
     /// «Annulla» between a failed start and its retry: the user said no, no more starts until
     /// this call ends. Nothing to do when no start has failed.
     pub fn cancel_retries(&mut self) {
@@ -259,6 +267,25 @@ mod tests {
         assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
         assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
         assert!(!tr.start_failed(at(655), true));
+    }
+
+    #[test]
+    fn a_recording_ended_by_audio_errors_starts_again_in_the_same_call() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
+        assert!(run(&mut tr, t0, 6, 300, &MIC_TEAMS, true).is_empty());
+        tr.recording_lost(at(300));
+        assert_eq!(run(&mut tr, t0, 301, 320, &MIC_TEAMS, false), vec![(310, Action::Start(Platform::Teams))]);
+        // Not for ever: the attempts of the call are the same as for a start that fails.
+        tr.recording_lost(at(400));
+        tr.recording_lost(at(500));
+        assert!(run(&mut tr, t0, 501, 900, &MIC_TEAMS, false).is_empty());
+        // A stop by the user still means no more starts in this call.
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        tr.manual_stop();
+        assert!(run(&mut tr, t0, 6, 300, &MIC_TEAMS, false).is_empty());
     }
 
     #[test]
