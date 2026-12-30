@@ -262,25 +262,58 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
             attribute_and_release(&app, &folder, busy, final_ok).await;
             // Dixit: the summary starts only on the final, attributed transcript.
             crate::summary::auto::after_final_transcript(&app, &folder, stopped_at).await;
+            post_call_done(&folder);
         });
     });
 }
 
-/// Meetings stopped cleanly whose post-call work never finished (Dixit closed during large-v3,
-/// attribution or the summary): attribution deletes the speaker tracks, so they are still there.
-/// A recording never stopped cleanly (status "recording") is left alone: its audio may be cut.
+/// In the meeting folder from the stop until the post-call work (final pass, speakers, summary)
+/// is over: the next start resumes the meetings that still have it. It holds the number of
+/// resumes tried, so a meeting that kills Dixit every time is not tried for ever.
+const POST_CALL_FILE: &str = ".post-call";
+const POST_CALL_ATTEMPTS: u32 = 3;
+
+/// The recording in `folder` has stopped and its post-call work is still to do.
+pub(crate) fn mark_post_call(folder: &Path) {
+    if let Err(e) = std::fs::write(folder.join(POST_CALL_FILE), "0") {
+        log::warn!("Post-call marker not written in {}: {e}", folder.display());
+    }
+}
+
+fn post_call_done(folder: &Path) {
+    let _ = std::fs::remove_file(folder.join(POST_CALL_FILE));
+}
+
+/// Counts one more resume of `folder`. False: tried enough, it is left as it is (the marker
+/// stays, so that it is not counted from zero again; «Ritrascrivi» still works by hand).
+fn another_resume(folder: &Path) -> bool {
+    let marker = folder.join(POST_CALL_FILE);
+    let tried: u32 = std::fs::read_to_string(&marker).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+    if tried >= POST_CALL_ATTEMPTS {
+        return false;
+    }
+    let _ = std::fs::write(&marker, (tried + 1).to_string());
+    true
+}
+
+/// Meetings whose post-call work never finished (Dixit closed during large-v3, attribution or
+/// the summary): they still have the marker written at the stop. Meetings stopped before the
+/// marker existed are found by their speaker tracks, which attribution deletes.
+/// A recording never stopped cleanly (status "recording", no marker) is left alone: its audio
+/// may be cut.
 fn interrupted_meetings(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
+    let completed = |f: &PathBuf| {
+        std::fs::read_to_string(f.join("metadata.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .is_some_and(|m| m["status"] == "completed")
+    };
     let mut folders: Vec<PathBuf> = entries
         .flatten()
         .map(|e| e.path())
-        .filter(|f| f.join(tracks::SYS_TRACK).exists() && f.join("transcripts.json").exists())
-        .filter(|f| {
-            std::fs::read_to_string(f.join("metadata.json"))
-                .ok()
-                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                .is_some_and(|m| m["status"] == "completed")
-        })
+        .filter(|f| f.join("transcripts.json").exists())
+        .filter(|f| f.join(POST_CALL_FILE).exists() || (f.join(tracks::SYS_TRACK).exists() && completed(f)))
         .collect();
     folders.sort();
     folders
@@ -333,6 +366,10 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
             })
             .collect();
         for (folder, _pending, _in_use, busy) in queue {
+            if !another_resume(&folder) {
+                log::warn!("Post-call work of {} left unfinished after {POST_CALL_ATTEMPTS} resumes", folder.display());
+                continue;
+            }
             log::info!("Resuming the post-call work of {}", folder.display());
             let resumed_at = chrono::Utc::now();
             let mut final_ok = true;
@@ -343,6 +380,7 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
             set_phase(&folder, Phase::Speakers);
             attribute_and_release(&app, &folder, busy, final_ok).await;
             crate::summary::auto::after_final_transcript(&app, &folder, resumed_at).await;
+            post_call_done(&folder);
         }
     });
 }
@@ -441,6 +479,27 @@ mod tests {
         let found = interrupted_meetings(root.path());
         assert_eq!(found, vec![root.path().join("2026-11-02 09.34 Nuove attività")]);
         assert!(interrupted_meetings(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn a_meeting_closed_during_its_summary_is_resumed_and_not_for_ever() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("2026-12-30 10.00 SAL");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("metadata.json"), r#"{"status":"completed"}"#).unwrap();
+        std::fs::write(folder.join("transcripts.json"), "{}").unwrap();
+        // Speakers done (tracks deleted), summary not yet: only the marker says so.
+        assert!(interrupted_meetings(root.path()).is_empty());
+        mark_post_call(&folder);
+        assert_eq!(interrupted_meetings(root.path()), vec![folder.clone()]);
+        post_call_done(&folder);
+        assert!(interrupted_meetings(root.path()).is_empty(), "finished: not resumed again");
+
+        // A meeting that brings Dixit down at every resume is tried three times.
+        mark_post_call(&folder);
+        assert!(another_resume(&folder) && another_resume(&folder) && another_resume(&folder));
+        assert!(!another_resume(&folder));
+        assert!(!another_resume(&folder), "and the count does not start again");
     }
 
     #[tokio::test]

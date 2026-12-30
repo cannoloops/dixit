@@ -1172,6 +1172,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     // The frontend saves the meeting's row a few seconds after this event: quitting waits for it.
     if let Some(folder) = meeting_folder.as_ref().filter(|f| !crate::autopilot::is_cancelled(f)) {
         *ROW_EXPECTED.lock().unwrap() = Some((folder.to_string_lossy().to_string(), std::time::Instant::now()));
+        crate::speakers::mark_post_call(folder);
     }
 
     // Emit final stop event with folder_path and meeting_name for frontend to save
