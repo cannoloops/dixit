@@ -78,16 +78,28 @@ fn session_live(s: &Arc<super::RecordingState>) -> bool {
 /// and the stuck-flag failure mode returns — add a start-time reset then.
 struct StoppingGuard;
 impl StoppingGuard {
-    fn new() -> Self {
-        IS_RECORDING_STOPPING.store(true, Ordering::SeqCst);
-        StoppingGuard
+    /// None when a stop is already running: only one caller at a time owns the stop tail (the
+    /// user's Stop and the autopilot's can arrive together, `IS_RECORDING` being true for both).
+    fn try_begin() -> Option<Self> {
+        if IS_RECORDING_STOPPING.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        Some(StoppingGuard)
     }
 }
 impl Drop for StoppingGuard {
     fn drop(&mut self) {
+        // A panic in the tail must not leave the app "recording" until it is restarted.
+        if std::thread::panicking() {
+            IS_RECORDING.store(false, Ordering::SeqCst);
+        }
         IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
     }
 }
+
+/// What a second, concurrent stop gets back. The frontend already ignores this text, and the
+/// tray and the autopilot emit `recording-stop-complete` only after an `Ok`.
+const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
@@ -707,6 +719,14 @@ pub async fn stop_recording<R: Runtime>(
         return Ok(());
     }
 
+    // One stop at a time. Also keeps a mic-disconnect fallback queued before Stop from retrying
+    // against the taken manager. IS_RECORDING itself stays true until the tail completes — the
+    // frontend polls it to keep the stop UI up.
+    let Some(_stopping_guard) = StoppingGuard::try_begin() else {
+        info!("Stop already in progress, ignoring this one");
+        return Err(STOP_ALREADY_RUNNING.to_string());
+    };
+
     // Emit shutdown progress to frontend
     let _ = app.emit(
         "recording-shutdown-progress",
@@ -722,13 +742,6 @@ pub async fn stop_recording<R: Runtime>(
         let mut global_manager = RECORDING_MANAGER.lock().unwrap();
         global_manager.take()
     };
-
-    // Mark the stop tail as in progress so a mic-disconnect fallback that was
-    // queued before Stop short-circuits instead of retrying against the taken
-    // manager. IS_RECORDING itself stays true until the tail completes — the
-    // frontend polls it to keep the stop UI up. RAII so a panic in the tail
-    // below can't leave the flag stuck true.
-    let _stopping_guard = StoppingGuard::new();
 
     let stop_result = if let Some(mut manager) = manager_for_cleanup {
         // Use FORCE FLUSH to immediately process all accumulated audio - eliminates 30s delay!
@@ -1732,5 +1745,20 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_stop_owns_the_tail() {
+        let first = StoppingGuard::try_begin();
+        assert!(first.is_some());
+        assert!(StoppingGuard::try_begin().is_none(), "a concurrent stop is turned away");
+        assert!(!recording_live(), "the mic fallback stands down during the tail");
+        drop(first);
+        assert!(StoppingGuard::try_begin().is_some(), "the next recording can be stopped");
     }
 }
