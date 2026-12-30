@@ -282,6 +282,11 @@ pub(crate) fn mark_post_call(folder: &Path) {
     }
 }
 
+/// The post-call work of `folder` was started and never finished.
+pub(crate) fn post_call_pending(folder: &Path) -> bool {
+    folder.join(POST_CALL_FILE).exists()
+}
+
 fn post_call_done(folder: &Path) {
     // Audio still in pieces (the stop found the disk full): the marker stays, and the next
     // start puts them together and runs the final pass that had no audio to read.

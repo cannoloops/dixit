@@ -275,9 +275,12 @@ pub async fn recover_audio_from_checkpoints<R: tauri::Runtime>(
     sample_rate: u32,
 ) -> Result<AudioRecoveryStatus, String> {
     let recovered = recover_audio(meeting_folder.clone(), sample_rate).await?;
+    let folder = PathBuf::from(meeting_folder);
     if recovered.status == "success" {
-        let folder = PathBuf::from(meeting_folder);
         mark_recovered(&folder);
+        crate::speakers::finish_recovered(&app, folder);
+    } else if recovered.status == "none" && folder.join("audio.mp4").exists() && crate::speakers::post_call_pending(&folder) {
+        // Stopped cleanly, the row is being saved only now: its post-call work starts with it.
         crate::speakers::finish_recovered(&app, folder);
     }
     Ok(recovered)
@@ -470,27 +473,17 @@ pub async fn cleanup_checkpoints(meeting_folder: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Check if a meeting folder has audio checkpoint files
-/// Returns true if .checkpoints/ directory exists and contains .mp4 files
+/// The folder still has the meeting's audio: in pieces (a crash while recording) or already
+/// put together by a stop that was not followed by the meeting's row (a crash or a quit in
+/// those seconds). Answering "no" in the second case made the recovery save the meeting with
+/// no folder: audio, notes and speakers were cut off from it.
 #[tauri::command]
 pub async fn has_audio_checkpoints(meeting_folder: String) -> Result<bool, String> {
-    let folder_path = PathBuf::from(&meeting_folder);
-    let checkpoints_dir = folder_path.join(".checkpoints");
+    Ok(has_audio(Path::new(&meeting_folder)))
+}
 
-    // Check if checkpoints directory exists
-    if !checkpoints_dir.exists() {
-        return Ok(false);
-    }
-
-    // Scan for .mp4 checkpoint files
-    let has_mp4_files = std::fs::read_dir(&checkpoints_dir)
-        .map_err(|e| format!("Failed to read checkpoints directory: {}", e))?
-        .filter_map(|entry| entry.ok())
-        .any(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("mp4")
-        });
-
-    Ok(has_mp4_files)
+fn has_audio(folder: &Path) -> bool {
+    has_checkpoints(folder) || folder.join("audio.mp4").exists()
 }
 
 #[cfg(test)]
@@ -635,6 +628,16 @@ mod tests {
 
         let audio = saver.finalize().await.expect("the piece already written is still the recording");
         assert!(audio.exists() && std::fs::metadata(&audio).unwrap().len() > 0);
+    }
+
+    #[test]
+    fn a_stopped_recording_without_its_row_still_has_its_audio() {
+        let dir = tempdir().unwrap();
+        assert!(!has_audio(dir.path()));
+        // The stop merged the audio and removed the pieces; the row never arrived.
+        std::fs::write(dir.path().join("audio.mp4"), b"x").unwrap();
+        assert!(has_audio(dir.path()), "the recovery keeps the folder");
+        assert!(!has_audio(&dir.path().join("missing")));
     }
 
     #[tokio::test]
