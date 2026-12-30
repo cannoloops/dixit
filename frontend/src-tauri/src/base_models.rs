@@ -264,6 +264,9 @@ pub struct TiersState {
     /// None = a model outside the tiers (expert mode or an external service).
     current: Option<Tier>,
     tiers: Vec<TierInfo>,
+    /// A model download is running (first launch or a tier change): Settings reopened meanwhile
+    /// show it as busy and pick the progress up from the next `model-tier-progress`.
+    downloading: bool,
 }
 
 async fn current_tier(state: &crate::state::AppState) -> Option<Tier> {
@@ -296,6 +299,7 @@ pub async fn model_tiers<R: tauri::Runtime>(
                 download_bytes: if present(&root, t.whisper()) { 0 } else { t.whisper().size },
             })
             .collect(),
+        downloading: DOWNLOADING.load(Ordering::SeqCst),
     })
 }
 

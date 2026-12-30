@@ -707,6 +707,25 @@ mod tests {
         assert!(prompt.contains("SECTION-SPECIFIC INSTRUCTIONS"));
     }
 
+    /// The built-in engine keeps `BUILTIN_PROMPT_RESERVE` tokens of its context for this prompt:
+    /// a template that outgrows it would eat into the room of the answer.
+    #[test]
+    fn every_template_prompt_fits_the_reserve_of_the_builtin_engine() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "json") {
+                let template = crate::summary::templates::validate_and_parse_template(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                let prompt = build_final_report_system_prompt(&template.to_section_instructions(), &template.to_markdown_structure());
+                let tokens = rough_token_count(&prompt); // 0.35 per character; real Gemma tokens on Italian text measured 0.30
+                assert!(tokens <= crate::summary::service::BUILTIN_PROMPT_RESERVE, "{}: {tokens} tokens", path.display());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5);
+    }
+
     #[test]
     fn final_report_prompt_forbids_reasoning_output() {
         let prompt = build_final_report_system_prompt("Fill", "# Title");

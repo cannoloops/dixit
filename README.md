@@ -32,7 +32,7 @@ Dixit si accende da solo quando inizia una call su Teams, Zoom o Meet, trascrive
 
 ## Installazione
 
-Serve un Mac con Apple Silicon (M1 o successivo), macOS 14.4 o superiore, circa 10 GB liberi e almeno 16 GB di RAM.
+Serve un Mac con Apple Silicon (M1 o successivo), macOS 14.4 o superiore, circa 10 GB liberi. Con 16 GB di RAM o più la trascrizione definitiva usa un modello migliore; sotto i 16 GB Dixit sceglie il livello Base.
 
 1. Scarica il `.dmg` dall'[ultima versione](https://github.com/cannoloops/dixit/releases/latest), aprilo e trascina **Dixit** in **Applicazioni**.
 2. L'app non è notarizzata da Apple, quindi la prima volta macOS la blocca con l'avviso *«Apple non è in grado di verificare…»* (sul `.dmg`, sull'app o su entrambi). Da macOS 15 «tasto destro › Apri» non basta più:

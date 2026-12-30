@@ -24,7 +24,11 @@ General-purpose meeting notes template focusing on key outcomes and actions.
 - Action Items
 - Discussion Highlights
 
-### 3. `sal.json`, `analisi.json`, `sal_analisi.json` (Dixit)
+### 3. `project_sync.json`, `retrospective.json`, `sales_marketing_client_call.json`
+Project status sync, Agile retrospective and client/sales call. Never picked automatically:
+the user chooses them in the meeting view.
+
+### 4. `sal.json`, `analisi.json`, `sal_analisi.json` (Dixit)
 Picked automatically with the `auto` template id: a short LLM pass classifies the call
 (`sal`, `analisi`, `mix`, `altro`, see `src/summary/classification.rs`) and saves the type on
 the meeting (`meetings.meeting_type`). `altro` uses `standard_meeting.json`.
@@ -58,11 +62,8 @@ Each template JSON file follows this schema:
 
 ## Custom Templates
 
-Users can add custom templates to the application data directory:
-
-- **macOS**: `~/Library/Application Support/Meetily/templates/`
-- **Windows**: `%APPDATA%\Meetily\templates\`
-- **Linux**: `~/.config/Meetily/templates/`
+Users can add custom templates to `~/Library/Application Support/Meetily/templates/`
+(the folder keeps Meetily's name so templates already saved there are still found).
 
 Custom templates override built-in templates with the same filename.
 
