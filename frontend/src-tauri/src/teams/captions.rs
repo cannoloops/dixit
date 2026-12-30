@@ -76,6 +76,12 @@ pub struct CaptionLog {
 impl CaptionLog {
     /// `t`: seconds from recording start; `visible`: (speaker, text) lines currently on screen.
     pub fn ingest(&mut self, t: f64, visible: &[(String, String)]) {
+        // A reading with nothing in it is often a failed look (another tab in front, a slow
+        // accessibility call), not an empty screen: forgetting the open turns here made the
+        // forty lines Meet keeps on screen come back as forty new turns at the next reading.
+        if visible.is_empty() {
+            return;
+        }
         let mut still_open = Vec::new();
         for (name, text) in visible {
             let text = normalize(text);
@@ -114,6 +120,20 @@ mod tests {
 
     fn line(name: &str, text: &str) -> (String, String) {
         (name.to_string(), text.to_string())
+    }
+
+    #[test]
+    fn a_reading_that_comes_back_empty_does_not_bring_the_history_back_as_new() {
+        let mut log = CaptionLog::default();
+        let screen = [line("Rossi Mario", "ciao a tutti"), line("Bianchi Anna", "eccomi")];
+        log.ingest(10.0, &screen);
+        log.ingest(11.0, &[]); // the tab went behind for a moment
+        log.ingest(60.0, &screen); // the same lines are still there
+        assert_eq!(log.turns().len(), 2);
+        assert!(log.turns().iter().all(|t| t.end <= 10.0), "and they are not stretched to now");
+        // Something new after the gap is a new turn, as before.
+        log.ingest(61.0, &[screen[0].clone(), screen[1].clone(), line("Rossi Mario", "passiamo al secondo punto")]);
+        assert_eq!(log.turns().len(), 3);
     }
 
     #[test]
