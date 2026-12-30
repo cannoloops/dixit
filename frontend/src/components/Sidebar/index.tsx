@@ -17,7 +17,7 @@ import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useSummariesInProgress, phaseLabel, cancelSummaryJob, type SummaryJob } from '@/hooks/useSummariesInProgress';
+import { useSummariesInProgress, useFinalPass, phaseLabel, cancelSummaryJob, type SummaryJob } from '@/hooks/useSummariesInProgress';
 import { LiveIndicator, StateStamp } from '@/components/dixit';
 import { cn, meetingDisplayTitle } from '@/lib/utils';
 import { locale } from '@/i18n';
@@ -487,16 +487,23 @@ const Sidebar: React.FC = () => {
     else toast.info(t('autoSummaryCancelled'), { description: t('autoSummaryCancelledDesc') });
   };
 
+  const finalPass = useFinalPass();
   const renderSummaryJobs = () => {
-    const rows = summaryJobs.flatMap((job) => {
+    // A final transcript with no summary behind it (cancelled, or automatic summary off).
+    const transcriptOnly: SummaryJob[] =
+      finalPass && !summaryJobs.some((job) => job.meeting_id === finalPass.meeting_id)
+        ? [{ meeting_id: finalPass.meeting_id, phase: 'transcribing', progress: finalPass.progress } as SummaryJob]
+        : [];
+    const rows = [...summaryJobs, ...transcriptOnly].flatMap((job) => {
       const meeting = meetings.find((m) => m.id === job.meeting_id);
       return meeting ? [{ job, meeting }] : [];
     });
     if (rows.length === 0) return null;
+    const heading = summaryJobs.length > 0 ? t('summariesInProgress') : t('transcriptInProgress');
     return (
-      <section aria-label={t('summariesInProgress')} className="shrink-0 border-t border-rail-border px-2 pb-2">
+      <section aria-label={heading} className="shrink-0 border-t border-rail-border px-2 pb-2">
         <div className="flex h-7 items-center justify-between px-2 text-xs text-rail-muted">
-          <span className="font-medium">{t('summariesInProgress')}</span>
+          <span className="font-medium">{heading}</span>
           <span className="tabular-nums">{rows.length}</span>
         </div>
         {rows.map(({ job, meeting }) => {
@@ -523,15 +530,18 @@ const Sidebar: React.FC = () => {
                   </span>
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => void stopSummaryJob(job)}
-                className={cn(railIcon, 'absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 group-hover:flex group-has-focus-visible:flex')}
-                aria-label={stopLabel}
-                title={stopLabel}
-              >
-                <X />
-              </button>
+              {/* A final transcript on its own cannot be stopped from here. */}
+              {summaryJobs.includes(job) && (
+                <button
+                  type="button"
+                  onClick={() => void stopSummaryJob(job)}
+                  className={cn(railIcon, 'absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 group-hover:flex group-has-focus-visible:flex')}
+                  aria-label={stopLabel}
+                  title={stopLabel}
+                >
+                  <X />
+                </button>
+              )}
             </div>
           );
         })}

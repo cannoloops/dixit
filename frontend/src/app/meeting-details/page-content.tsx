@@ -17,7 +17,7 @@ import { meetingDisplayTitle } from '@/lib/utils';
 import { locale } from '@/i18n';
 import { t } from '@/i18n/meeting';
 import { t as tShell } from '@/i18n/shell';
-import { useSummariesInProgress, cancelSummaryJob } from '@/hooks/useSummariesInProgress';
+import { useSummariesInProgress, useFinalPass, phaseLabel, cancelSummaryJob } from '@/hooks/useSummariesInProgress';
 
 // Custom hooks
 import { useMeetingData, isSummaryEdited, markSummaryEdited } from '@/hooks/meeting-details/useMeetingData';
@@ -199,6 +199,7 @@ export default function PageContent({
   const autoJob = summaryJobs.find(
     (job) => job.meeting_id === meeting.id && job.automatic && job.phase !== 'generating'
   );
+  const finalPass = useFinalPass();
   const handleCancelAuto = useCallback(async () => {
     if (!autoJob) return;
     const cancelled = await cancelSummaryJob(autoJob).catch(() => null);
@@ -300,6 +301,13 @@ export default function PageContent({
             />
             <p className="mt-1 px-1 text-xs tabular-nums text-muted-foreground">
               {meetingDateLine(meeting.created_at, timeline.duration)}
+              {/* With an automatic summary waiting, the button already says it. */}
+              {finalPass && finalPass.meeting_id === meeting.id && !autoJob && (
+                <span role="status">
+                  {' · '}
+                  {phaseLabel({ meeting_id: meeting.id, automatic: false, phase: 'transcribing', progress: finalPass.progress, process_id: null })}
+                </span>
+              )}
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
