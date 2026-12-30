@@ -177,7 +177,7 @@ async fn sync_folder<R: Runtime>(app: &AppHandle<R>, meeting: Option<String>) ->
     write_file(&folder, &notes).map_err(|e| e.to_string())?;
     crate::search::kick();
     if folder.join("transcripts.json").exists() {
-        crate::speakers::process_meeting(app.clone(), folder, false).await.map_err(|e| e.to_string())?;
+        crate::speakers::process_meeting_when_idle(app.clone(), folder, false).await.map_err(|e| e.to_string())?;
     }
     Ok(())
 }

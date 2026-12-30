@@ -78,16 +78,28 @@ fn session_live(s: &Arc<super::RecordingState>) -> bool {
 /// and the stuck-flag failure mode returns — add a start-time reset then.
 struct StoppingGuard;
 impl StoppingGuard {
-    fn new() -> Self {
-        IS_RECORDING_STOPPING.store(true, Ordering::SeqCst);
-        StoppingGuard
+    /// None when a stop is already running: only one caller at a time owns the stop tail (the
+    /// user's Stop and the autopilot's can arrive together, `IS_RECORDING` being true for both).
+    fn try_begin() -> Option<Self> {
+        if IS_RECORDING_STOPPING.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        Some(StoppingGuard)
     }
 }
 impl Drop for StoppingGuard {
     fn drop(&mut self) {
+        // A panic in the tail must not leave the app "recording" until it is restarted.
+        if std::thread::panicking() {
+            IS_RECORDING.store(false, Ordering::SeqCst);
+        }
         IS_RECORDING_STOPPING.store(false, Ordering::SeqCst);
     }
 }
+
+/// What a second, concurrent stop gets back. The frontend already ignores this text, and the
+/// tray and the autopilot emit `recording-stop-complete` only after an `Ok`.
+const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
@@ -148,6 +160,45 @@ fn map_recording_start_error<R: Runtime>(
         }
         RecordingStartError::Other(error) => format!("Failed to start recording: {error}"),
     }
+}
+
+/// Tells the user, wherever they are: a system notification (the window is usually hidden during
+/// a call) and the `recording-error` event for the open window.
+fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    crate::autopilot::notify(app, title, body);
+    let _ = app.emit("recording-error", format!("{title}. {body}"));
+}
+
+/// Both start paths install the same callbacks on a new manager.
+fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
+    // The errors themselves can end the capture (too many, or one that cannot be recovered):
+    // the app would go on saying "recording" with nothing coming in. Stop and save for real, and
+    // say so. Weak: the state owns this callback.
+    let app_for_error = app.clone();
+    let state = Arc::downgrade(manager.get_state());
+    manager.set_error_callback(move |error| {
+        if !state.upgrade().is_some_and(|s| s.take_capture_lost()) {
+            return; // recoverable and still recording: the mic fallback reports its own outcome
+        }
+        error!("Capture ended by audio errors ({error:?}): stopping and saving the recording");
+        report_recording_problem(
+            &app_for_error,
+            crate::i18n::tr("Registrazione interrotta da un errore audio", "Recording interrupted by an audio error"),
+            crate::i18n::tr("Dixit la salva fin qui.", "Dixit is saving it up to this point."),
+        );
+        crate::tray::stop_recording_in_background(&app_for_error, false);
+    });
+    let app_for_save = app.clone();
+    manager.set_save_error_callback(move || {
+        report_recording_problem(
+            &app_for_save,
+            crate::i18n::tr("Dixit non riesce a salvare l'audio", "Dixit cannot save the audio"),
+            crate::i18n::tr(
+                "Controlla lo spazio libero sul disco: la registrazione continua e riprova da sola.",
+                "Check the free disk space: the recording goes on and retries on its own.",
+            ),
+        );
+    });
 }
 
 // ============================================================================
@@ -394,11 +445,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     });
     manager.set_meeting_name(Some(effective_meeting_name));
 
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
+    install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
@@ -582,11 +629,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     });
     manager.set_meeting_name(Some(effective_meeting_name));
 
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
+    install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager
@@ -689,6 +732,14 @@ pub async fn stop_recording<R: Runtime>(
         return Ok(());
     }
 
+    // One stop at a time. Also keeps a mic-disconnect fallback queued before Stop from retrying
+    // against the taken manager. IS_RECORDING itself stays true until the tail completes — the
+    // frontend polls it to keep the stop UI up.
+    let Some(_stopping_guard) = StoppingGuard::try_begin() else {
+        info!("Stop already in progress, ignoring this one");
+        return Err(STOP_ALREADY_RUNNING.to_string());
+    };
+
     // Emit shutdown progress to frontend
     let _ = app.emit(
         "recording-shutdown-progress",
@@ -704,13 +755,6 @@ pub async fn stop_recording<R: Runtime>(
         let mut global_manager = RECORDING_MANAGER.lock().unwrap();
         global_manager.take()
     };
-
-    // Mark the stop tail as in progress so a mic-disconnect fallback that was
-    // queued before Stop short-circuits instead of retrying against the taken
-    // manager. IS_RECORDING itself stays true until the tail completes — the
-    // frontend polls it to keep the stop UI up. RAII so a panic in the tail
-    // below can't leave the flag stuck true.
-    let _stopping_guard = StoppingGuard::new();
 
     let stop_result = if let Some(mut manager) = manager_for_cleanup {
         // Use FORCE FLUSH to immediately process all accumulated audio - eliminates 30s delay!
@@ -883,10 +927,10 @@ pub async fn stop_recording<R: Runtime>(
                 engine_guard.as_ref().cloned()
             };
 
-            // Dixit: the previous call's final pass may be running on this engine (back-to-back calls).
-            // ponytail: check-then-unload, a pass starting in between can still lose its model.
-            if crate::audio::retranscription::is_retranscription_in_progress() {
-                info!("Whisper model kept loaded: a retranscription is running");
+            // Dixit: the previous call's final pass, or an import, may be running on this engine.
+            // ponytail: check-then-unload, a job starting in between can still lose its model.
+            if super::common::batch_job_running() {
+                info!("Whisper model kept loaded: a batch job is running");
             } else if let Some(engine) = engine_clone {
                 let current_model = engine
                     .get_current_model()
@@ -1038,7 +1082,22 @@ pub async fn stop_recording<R: Runtime>(
                     "⚠️ Error during recording cleanup (transcripts preserved): {}",
                     e
                 );
-                // Don't fail shutdown - transcripts are already preserved
+                // Don't fail shutdown - transcripts are already preserved - but say it.
+                let folder = meeting_folder
+                    .as_ref()
+                    .and_then(|f| f.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let body = if crate::i18n::it() {
+                    format!("La trascrizione live è salva; i pezzi di audio restano nella cartella «{folder}». Controlla lo spazio libero sul disco.")
+                } else {
+                    format!("The live transcript is safe; the audio pieces are still in the folder \"{folder}\". Check the free disk space.")
+                };
+                report_recording_problem(
+                    &app,
+                    crate::i18n::tr("Audio della registrazione non salvato", "Recording audio not saved"),
+                    &body,
+                );
             }
             Err(_) => {
                 warn!("⏱️ File I/O timeout (5 minutes) reached during save, continuing shutdown");
@@ -1101,6 +1160,53 @@ pub async fn stop_recording<R: Runtime>(
 
     info!("🎉 Recording stopped successfully with ZERO transcript chunks lost");
     Ok(())
+}
+
+/// Quit asked while recording (menu, Cmd+Q): whether the exit waits for the stop and the save.
+/// Not on a restart (Tauri ignores the hold there), and not twice: after one attempt Dixit quits.
+pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool) -> bool {
+    recording && !save_attempted && code != Some(tauri::RESTART_EXIT_CODE)
+}
+
+pub fn is_recording_now() -> bool {
+    IS_RECORDING.load(Ordering::SeqCst)
+}
+
+/// Before quitting: stops the recording as the tray does (audio merged, files closed, the
+/// frontend told to save the meeting) and waits, within limits, for the meeting's row. The
+/// post-call work (final pass, speakers, summary) resumes at the next launch.
+pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
+    use tokio::time::{sleep, timeout, Duration};
+    crate::autopilot::notify(
+        app,
+        crate::i18n::tr("Dixit salva la registrazione", "Dixit is saving the recording"),
+        crate::i18n::tr("Poi si chiude da solo.", "It will quit on its own right after."),
+    );
+    let folder = get_meeting_folder_path().await.ok().flatten();
+    // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
+    // during a call): bring it forward, as the tray's Stop does.
+    crate::tray::focus_main_window(app);
+    match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
+        Ok(()) => {
+            let _ = app.emit("recording-stop-complete", true);
+        }
+        // Another stop owns the tail: it tells the frontend itself.
+        Err(e) => warn!("Stop before exit: {e}"),
+    }
+    for _ in 0..600 {
+        if !is_recording_now() {
+            break;
+        }
+        sleep(Duration::from_millis(500)).await;
+    }
+    let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
+    let pool = state.db_manager.pool().clone();
+    if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
+        .await
+        .is_err()
+    {
+        warn!("Quitting before the meeting of {folder} was saved to the database");
+    }
 }
 
 /// Check if recording is active
@@ -1699,5 +1805,29 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_waits_for_a_recording_once() {
+        assert!(should_hold_exit(None, true, false), "Cmd+Q while recording");
+        assert!(should_hold_exit(Some(0), true, false), "Quit from the menu while recording");
+        assert!(!should_hold_exit(Some(0), false, false), "nothing to save");
+        assert!(!should_hold_exit(Some(0), true, true), "the save was tried: quit anyway");
+        assert!(!should_hold_exit(Some(tauri::RESTART_EXIT_CODE), true, false), "restart cannot be held");
+    }
+
+    #[test]
+    fn only_one_stop_owns_the_tail() {
+        let first = StoppingGuard::try_begin();
+        assert!(first.is_some());
+        assert!(StoppingGuard::try_begin().is_none(), "a concurrent stop is turned away");
+        assert!(!recording_live(), "the mic fallback stands down during the tail");
+        drop(first);
+        assert!(StoppingGuard::try_begin().is_some(), "the next recording can be stopped");
     }
 }

@@ -111,9 +111,13 @@ pub async fn start_retranscription<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionResult> {
+    // Wait for the engine: the final pass of the previous call or an import may be running.
+    let _job = super::common::acquire_batch_job().await;
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
     let _in_use = crate::meeting_folder::InUse::start(std::path::Path::new(&meeting_folder_path));
+    // Notes and renames don't start a speaker attribution on the transcript being replaced.
+    let _busy = crate::speakers::Busy::start(std::path::Path::new(&meeting_folder_path));
 
     // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
@@ -156,7 +160,7 @@ pub async fn start_retranscription<R: Runtime>(
 /// Dixit: after a live on Parakeet, replaces the transcript with the configured Whisper model's.
 /// Runs before speaker attribution, which then labels the new segments; also for a meeting whose
 /// final pass was cut short (Dixit closed).
-pub async fn run_final_pass<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
+pub async fn run_final_pass<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> bool {
     let pool = app.state::<AppState>().db_manager.pool().clone();
     let folder_str = folder.to_string_lossy().to_string();
     // After a stop the row is already there (`speakers::listen_for_stops` waits for it); at
@@ -173,12 +177,26 @@ pub async fn run_final_pass<R: Runtime>(app: &AppHandle<R>, folder: &Path) {
     }
     let Some(meeting_id) = meeting_id else {
         warn!("Final pass skipped: meeting for {} not saved", folder.display());
-        return;
+        return false;
     };
     info!("Final pass: re-transcribing meeting {} with Whisper", meeting_id);
     let language = crate::get_language_preference_internal();
-    if let Err(e) = start_retranscription(app.clone(), meeting_id, folder_str, language, None, Some("localWhisper".into())).await {
-        warn!("Final pass failed, keeping the live transcript: {e:#}");
+    match start_retranscription(app.clone(), meeting_id, folder_str, language, None, Some("localWhisper".into())).await {
+        Ok(_) => true,
+        Err(e) => {
+            warn!("Final pass failed, keeping the live transcript: {e:#}");
+            if !e.to_string().contains("cancelled") {
+                crate::autopilot::notify(
+                    app,
+                    crate::i18n::tr("Trascrizione definitiva non riuscita", "Final transcription failed"),
+                    crate::i18n::tr(
+                        "Resta la trascrizione live. Puoi rifarla dalla riunione con «Ritrascrivi».",
+                        "The live transcript is kept. You can redo it from the meeting with \"Retranscribe\".",
+                    ),
+                );
+            }
+            false
+        }
     }
 }
 
@@ -843,8 +861,9 @@ pub async fn start_retranscription_command<R: Runtime>(
 
     // Spawn the retranscription in a background task
     tauri::async_runtime::spawn(async move {
+        let folder = std::path::PathBuf::from(&meeting_folder_path);
         let result = start_retranscription(
-            app,
+            app.clone(),
             meeting_id_clone,
             meeting_folder_path,
             language,
@@ -853,10 +872,26 @@ pub async fn start_retranscription_command<R: Runtime>(
         )
         .await;
 
-        // Errors are already emitted as events in start_retranscription
-        // so we just log here for debugging
-        if let Err(e) = result {
-            error!("Retranscription failed: {}", e);
+        match result {
+            // Dixit: the new segments get their speakers back (the saved diarization is matched
+            // by time) and the .md is rewritten; without this the names were gone from the DB.
+            Ok(_) => {
+                crate::speakers::take_rerun(&folder); // covered by the attribution below
+                if let Err(e) = crate::speakers::process_meeting(app, folder, false).await {
+                    error!("Speaker attribution after retranscription failed: {e:#}");
+                }
+            }
+            // Errors are already emitted as events in start_retranscription
+            // so we just log here for debugging
+            Err(e) => {
+                error!("Retranscription failed: {}", e);
+                // A rename or a note skipped while it ran still gets its attribution.
+                if crate::speakers::take_rerun(&folder) {
+                    if let Err(e) = crate::speakers::process_meeting(app, folder, false).await {
+                        error!("Speaker rerun failed: {e:#}");
+                    }
+                }
+            }
         }
     });
 

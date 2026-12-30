@@ -139,7 +139,7 @@ async fn link<R: Runtime>(app: &AppHandle<R>, path: &Path, mtime: DateTime<Utc>)
     }
     std::fs::copy(path, &target)?;
     log::info!("Linked Teams transcript {name} to meeting '{}'", m.title);
-    crate::speakers::process_meeting(app.clone(), m.folder.clone(), false).await?;
+    crate::speakers::process_meeting_when_idle(app.clone(), m.folder.clone(), false).await?;
     let (head, body) = if crate::i18n::it() {
         (format!("Trascrizione Teams collegata – {}", m.title), "Nomi dei parlanti aggiornati.")
     } else {

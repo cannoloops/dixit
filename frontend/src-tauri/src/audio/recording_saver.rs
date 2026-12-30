@@ -60,6 +60,8 @@ pub struct RecordingSaver {
     metadata: Option<MeetingMetadata>,
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
+    /// Called once, the first time a checkpoint cannot be written (disk full).
+    on_save_error: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl RecordingSaver {
@@ -71,12 +73,18 @@ impl RecordingSaver {
             metadata: None,
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
+            on_save_error: None,
         }
     }
 
     /// Set the meeting name for this recording session
     pub fn set_meeting_name(&mut self, name: Option<String>) {
         self.meeting_name = name;
+    }
+
+    /// What to do the first time the audio cannot be written to disk during the recording.
+    pub fn set_save_error_callback(&mut self, callback: impl Fn() + Send + Sync + 'static) {
+        self.on_save_error = Some(Arc::new(callback));
     }
 
     /// Set device information in metadata
@@ -182,35 +190,41 @@ impl RecordingSaver {
         let incremental_saver_arc = self.incremental_saver.clone();
         let save_audio = auto_save;
 
+        let on_save_error = self.on_save_error.clone();
         tokio::spawn(async move {
             info!("Recording saver accumulation task started (save_audio: {})", save_audio);
+            let mut error_reported = false;
 
             while let Some(chunk) = receiver.recv().await {
-                // Check if we should continue
-                let should_continue = if let Ok(is_saving) = is_saving_clone.lock() {
-                    *is_saving
-                } else {
-                    false
-                };
-
+                let should_continue = is_saving_clone.lock().map(|s| *s).unwrap_or(false);
+                // Stop requested: what is already queued is still saved, then the task ends.
+                let mut batch = vec![chunk];
                 if !should_continue {
-                    break;
+                    while let Ok(queued) = receiver.try_recv() {
+                        batch.push(queued);
+                    }
                 }
-
-                // Only process audio chunks if auto_save is enabled
+                // auto_save off: the audio is discarded (transcription already happened upstream).
                 if save_audio {
-                    // Add chunk to incremental saver
                     if let Some(saver_arc) = &incremental_saver_arc {
                         let mut saver_guard = saver_arc.lock().await;
-                        if let Err(e) = saver_guard.add_chunk(chunk) {
-                            error!("Failed to add chunk to incremental saver: {}", e);
+                        for chunk in batch {
+                            if let Err(e) = saver_guard.add_chunk(chunk) {
+                                error!("Failed to add chunk to incremental saver: {}", e);
+                                if !error_reported {
+                                    error_reported = true;
+                                    if let Some(report) = &on_save_error {
+                                        report();
+                                    }
+                                }
+                            }
                         }
                     } else {
                         error!("Incremental saver not available while accumulating");
                     }
-                } else {
-                    // auto_save is false: discard audio chunk (no-op)
-                    // Transcription already happened in the pipeline before this point
+                }
+                if !should_continue {
+                    break;
                 }
             }
 

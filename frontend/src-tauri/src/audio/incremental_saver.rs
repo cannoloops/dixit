@@ -26,6 +26,9 @@ pub struct IncrementalAudioSaver {
     checkpoint_buffer: Vec<AudioData>,
     checkpoint_interval_samples: usize,  // 30s at 48kHz = 1,440,000 samples
     checkpoint_count: u32,
+    /// Buffered samples at which the next checkpoint is attempted: one interval, pushed one
+    /// interval further after a failed attempt.
+    next_attempt_samples: usize,
     checkpoints_dir: PathBuf,
     meeting_folder: PathBuf,
     sample_rate: u32,
@@ -49,6 +52,7 @@ impl IncrementalAudioSaver {
             checkpoint_buffer: Vec::new(),
             checkpoint_interval_samples: sample_rate as usize * 30, // 30 seconds
             checkpoint_count: 0,
+            next_attempt_samples: sample_rate as usize * 30,
             checkpoints_dir,
             meeting_folder,
             sample_rate,
@@ -72,9 +76,17 @@ impl IncrementalAudioSaver {
             .sum();
 
         // Save checkpoint when buffer reaches threshold (30 seconds)
-        if total_samples >= self.checkpoint_interval_samples {
-            self.save_checkpoint()?;
+        if total_samples >= self.next_attempt_samples {
+            // On failure (disk full) the audio stays in the buffer and the next attempt is one
+            // interval away, not at every chunk.
+            // ponytail: the buffer grows in RAM while the disk stays full (about 11 MB a minute);
+            // spill to another volume if that ever matters.
+            if let Err(e) = self.save_checkpoint() {
+                self.next_attempt_samples = total_samples + self.checkpoint_interval_samples;
+                return Err(e);
+            }
             self.checkpoint_buffer.clear();
+            self.next_attempt_samples = self.checkpoint_interval_samples;
         }
 
         Ok(())
@@ -510,6 +522,48 @@ mod tests {
             .unwrap();
         assert_eq!(status.status, "success", "{}", status.message);
         assert!(meeting_folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn leftover_partial_checkpoint_is_overwritten() {
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Leftover");
+        std::fs::create_dir_all(meeting_folder.join(".checkpoints")).unwrap();
+        // A failed attempt left a truncated file behind.
+        std::fs::write(meeting_folder.join(".checkpoints/audio_chunk_000.mp4"), b"truncated").unwrap();
+
+        let mut saver = IncrementalAudioSaver::new(meeting_folder.clone(), 48000).unwrap();
+        add_half_seconds(&mut saver, 70);
+        assert_eq!(saver.checkpoint_count, 1);
+        assert!(saver.finalize().await.unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn failed_checkpoint_keeps_audio_and_retries_one_interval_later() {
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Disk_Full");
+        let checkpoints = meeting_folder.join(".checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let mut saver = IncrementalAudioSaver::new(meeting_folder.clone(), 48000).unwrap();
+        std::fs::remove_dir_all(&checkpoints).unwrap(); // nowhere to write: every attempt fails
+
+        let chunk = |i: usize| AudioChunk {
+            data: vec![0.5f32; 24000],
+            sample_rate: 48000,
+            timestamp: i as f64 * 0.5,
+            chunk_id: i as u64,
+            device_type: DeviceType::Microphone,
+        };
+        let errors = (0..119).filter(|i| saver.add_chunk(chunk(*i)).is_err()).count();
+        assert_eq!(errors, 1, "one attempt at 30 s, the next one due at 60 s"); // 119 chunks = 59.5 s
+        let buffered: usize = saver.checkpoint_buffer.iter().map(|c| c.data.len()).sum();
+        assert_eq!(buffered, 119 * 24000, "no audio dropped");
+
+        std::fs::create_dir_all(&checkpoints).unwrap(); // space is back
+        saver.add_chunk(chunk(119)).unwrap();
+        assert_eq!(saver.checkpoint_count, 1);
+        assert!(saver.checkpoint_buffer.is_empty());
+        assert!(saver.finalize().await.unwrap().exists());
     }
 
     #[tokio::test]

@@ -323,7 +323,11 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let folder = rc::get_meeting_folder_path().await?.map(PathBuf::from);
     *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
     log::info!("Cancelling recording, folder {:?}", folder);
-    rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await?;
+    if let Err(e) = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await {
+        // Not stopped by this call (another stop is saving it): it is not a cancelled recording.
+        *CANCELLED_FOLDER.lock().unwrap() = None;
+        return Err(e);
+    }
     end_session();
     if let Some(folder) = folder {
         if let Err(e) = std::fs::remove_dir_all(&folder) {
