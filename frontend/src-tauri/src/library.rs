@@ -178,6 +178,7 @@ pub mod fixtures {
             include_str!("../migrations/20261024120000_add_meeting_note_entries.sql"),
             include_str!("../migrations/20261024130000_add_search_index.sql"),
             include_str!("../migrations/20261230120000_add_transcripts_meeting_index.sql"),
+            include_str!("../migrations/20261230130000_touch_meeting_on_transcript_change.sql"),
         ] {
             sqlx::raw_sql(sql).execute(&p).await.unwrap();
         }
@@ -186,6 +187,12 @@ pub mod fixtures {
 
     pub async fn meeting(p: &SqlitePool, id: &str, title: &str, created: &str, lines: &[(f64, &str, &str)]) {
         sqlx::query("INSERT INTO meetings VALUES (?, ?, ?, ?, NULL, NULL)").bind(id).bind(title).bind(created).bind(created).execute(p).await.unwrap();
+        insert_lines(p, id, lines).await;
+        // As if nothing had touched the meeting since it was created.
+        sqlx::query("UPDATE meetings SET updated_at = created_at WHERE id = ?").bind(id).execute(p).await.unwrap();
+    }
+
+    pub async fn insert_lines(p: &SqlitePool, id: &str, lines: &[(f64, &str, &str)]) {
         for (i, (start, speaker, text)) in lines.iter().enumerate() {
             sqlx::query("INSERT INTO transcripts VALUES (?, ?, ?, '', ?, ?, 1.0, ?)")
                 .bind(format!("{id}-{i}"))
@@ -251,6 +258,33 @@ mod tests {
         assert_eq!(full.notes[0].text, "chiedere budget");
         assert_eq!(full.summary.as_deref(), Some("# Riassunto"));
         assert!(load(&p, "nope").await.unwrap().is_none());
+    }
+
+    /// `updated_since` missed the final transcript and the speaker names: only the title and the summary moved the date.
+    #[tokio::test]
+    async fn a_transcript_change_marks_the_meeting_as_updated() {
+        use crate::database::repositories::transcript::TranscriptsRepository;
+        let p = pool().await;
+        let created = "2026-10-23T10:00:00+00:00";
+        meeting(&p, "m1", "Sprint", created, &[(1.0, "Parlante A", "ciao")]).await;
+        let updated = || async { briefs(&p).await.unwrap()[0].updated_at };
+        let reset = || async { sqlx::query("UPDATE meetings SET updated_at = created_at").execute(&p).await.unwrap() };
+        assert_eq!(updated().await.to_rfc3339(), created);
+
+        assert_eq!(TranscriptsRepository::rename_speaker(&p, "m1", "Parlante A", "Rossi").await.unwrap(), 1);
+        let after_rename = updated().await;
+        assert!(Utc::now().signed_duration_since(after_rename).num_seconds().abs() < 60, "{after_rename}");
+
+        // The same names applied again change nothing.
+        reset().await;
+        assert_eq!(TranscriptsRepository::rename_speaker(&p, "m1", "Rossi", "Rossi").await.unwrap(), 1);
+        assert_eq!(updated().await.to_rfc3339(), created);
+
+        // The final transcript: the live lines are deleted and the new ones inserted.
+        reset().await;
+        sqlx::query("DELETE FROM transcripts WHERE meeting_id = 'm1'").execute(&p).await.unwrap();
+        fixtures::insert_lines(&p, "m1", &[(1.0, "Rossi", "ciao a tutti")]).await;
+        assert!(updated().await > parse_ts(created));
     }
 
     /// 365 meetings took 3 s per call (dixit.log, December 2026) while this scanned `transcripts`.
