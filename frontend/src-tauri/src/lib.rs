@@ -697,6 +697,7 @@ pub fn run() {
             whisper_engine::commands::whisper_transcribe_audio,
             whisper_engine::commands::whisper_get_models_directory,
             base_models::base_models_missing_bytes,
+            base_models::base_models_state,
             base_models::base_models_download,
             base_models::model_tiers,
             base_models::model_tier_set,
