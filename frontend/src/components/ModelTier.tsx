@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
@@ -28,13 +29,20 @@ const DESC = { base: 'tierBaseDesc', medium: 'tierMediumDesc', high: 'tierHighDe
 const RANK: Record<Tier, number> = { base: 0, medium: 1, high: 2 };
 
 /** Tiers from the backend, plus the switch with its download progress. */
-function useTiers() {
+function useTiers(onFailure?: (error: string) => void) {
   const [state, setState] = useState<TiersState | null>(null);
   const [busy, setBusy] = useState<Tier | null>(null);
   const [progress, setProgress] = useState<{ downloadedBytes: number; totalBytes: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  const reload = useCallback(() => invoke<TiersState>('model_tiers').then(setState).catch(console.error), []);
+  const reload = useCallback(() => {
+    setLoadFailed(false);
+    return invoke<TiersState>('model_tiers').then(setState).catch((e) => {
+      console.error(e);
+      setLoadFailed(true);
+    });
+  }, []);
 
   useEffect(() => {
     reload();
@@ -54,13 +62,14 @@ function useTiers() {
       return true;
     } catch (e) {
       setError(String(e));
+      onFailure?.(String(e));
       return false;
     } finally {
       setBusy(null);
     }
   };
 
-  return { state, busy, progress, error, switchTo };
+  return { state, busy, progress, error, loadFailed, reload, switchTo };
 }
 
 function SwitchProgress({ progress }: { progress: { downloadedBytes: number; totalBytes: number } | null }) {
@@ -78,7 +87,15 @@ function SwitchProgress({ progress }: { progress: { downloadedBytes: number; tot
 
 /** Settings › Trascrizione: Base, Medium, High, with the one recommended for this Mac. */
 export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: string) => void }) {
-  const { state, busy, progress, error, switchTo } = useTiers();
+  const { state, busy, progress, error, loadFailed, reload, switchTo } = useTiers();
+  if (loadFailed && !state) {
+    return (
+      <div className="flex items-center gap-3" role="alert">
+        <p className="text-sm text-error">{t('loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={reload}>{t('retry')}</Button>
+      </div>
+    );
+  }
   if (!state) return null;
 
   return (
@@ -121,8 +138,13 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
 
 /** Once per Mac, at startup: the tier in use does not match the one recommended for this Mac. */
 export function ModelTierPrompt() {
-  const { state, busy, progress, error, switchTo } = useTiers();
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  // A download sent to the background still has to say that it failed.
+  const { state, busy, progress, error, switchTo } = useTiers((e) => {
+    if (!openRef.current) toast.error(t('tierError'), { description: e });
+  });
 
   useEffect(() => {
     if (!state || state.current === null || state.current === state.recommended) return;
@@ -152,7 +174,7 @@ export function ModelTierPrompt() {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && close()}>
+    <Dialog open={open} onOpenChange={(o) => !o && (busy ? setOpen(false) : close())}>
       {/* Only the buttons (and the X) decide: a stray click or Esc must not count as "keep". */}
       <DialogContent
         className="gap-5 sm:max-w-lg"
@@ -170,8 +192,9 @@ export function ModelTierPrompt() {
         {busy && <SwitchProgress progress={progress} />}
         {error && <p className="text-sm text-error" role="alert">{t('tierError')} <span className="text-xs text-muted-foreground">{error}</span></p>}
         <DialogFooter>
-          <Button variant="ghost" disabled={busy !== null} onClick={close}>
-            {t('tierKeep', { tier: t(NAME[state.current]) })}
+          {/* ponytail: the download state lives in this page; Rust does not expose it yet. */}
+          <Button variant="ghost" onClick={busy ? () => setOpen(false) : close}>
+            {busy ? t('tierBackground') : t('tierKeep', { tier: t(NAME[state.current]) })}
           </Button>
           <Button disabled={busy !== null} onClick={accept}>
             {t('tierSwitchTo', { tier: t(NAME[state.recommended]) })}
