@@ -262,6 +262,8 @@ pub async fn start_import<R: Runtime>(
 ) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
+    // Wait for the engine: a final pass or a retranscription may be running.
+    let _job = super::common::acquire_batch_job().await;
 
     // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);

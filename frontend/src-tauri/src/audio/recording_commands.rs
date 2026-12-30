@@ -914,10 +914,10 @@ pub async fn stop_recording<R: Runtime>(
                 engine_guard.as_ref().cloned()
             };
 
-            // Dixit: the previous call's final pass may be running on this engine (back-to-back calls).
-            // ponytail: check-then-unload, a pass starting in between can still lose its model.
-            if crate::audio::retranscription::is_retranscription_in_progress() {
-                info!("Whisper model kept loaded: a retranscription is running");
+            // Dixit: the previous call's final pass, or an import, may be running on this engine.
+            // ponytail: check-then-unload, a job starting in between can still lose its model.
+            if super::common::batch_job_running() {
+                info!("Whisper model kept loaded: a batch job is running");
             } else if let Some(engine) = engine_clone {
                 let current_model = engine
                     .get_current_model()

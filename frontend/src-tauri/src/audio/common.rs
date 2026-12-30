@@ -14,6 +14,20 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
     ENGINE_LIFECYCLE_LOCK.clone().lock_owned().await
 }
 
+/// One batch job on the Whisper engine at a time: the final pass after a call, a manual
+/// retranscription, an import. Each one loads its model and unloads it at the end, so two
+/// together would pull the model from under each other; the second one waits its turn.
+static BATCH_JOB_LOCK: Lazy<Arc<AsyncMutex<()>>> = Lazy::new(|| Arc::new(AsyncMutex::new(())));
+
+pub(crate) async fn acquire_batch_job() -> OwnedMutexGuard<()> {
+    BATCH_JOB_LOCK.clone().lock_owned().await
+}
+
+/// A batch job holds the engine right now: nobody else unloads its model.
+pub(crate) fn batch_job_running() -> bool {
+    BATCH_JOB_LOCK.try_lock().is_err()
+}
+
 /// Unload the transcription engine after a batch job (import or retranscription).
 /// Skips unloading if a live recording is currently in progress, since recording
 /// uses the same global engine instances.
@@ -214,6 +228,20 @@ pub(crate) fn split_segment_at_silence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn second_batch_job_waits_for_the_first() {
+        let first = acquire_batch_job().await;
+        assert!(batch_job_running());
+        let second = tokio::spawn(async {
+            let _job = acquire_batch_job().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "the second job waits instead of failing");
+        drop(first);
+        second.await.unwrap();
+        assert!(!batch_job_running());
+    }
 
     #[tokio::test]
     async fn test_engine_lifecycle_lock_serializes_acquirers() {

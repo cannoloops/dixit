@@ -161,12 +161,14 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
                 crate::audio::transcription::engine::FINAL_PASS.swap(false, std::sync::atomic::Ordering::SeqCst);
             // large-v3 and the attribution in the DB need the meeting's row.
             wait_for_meeting(&pool(&app), &folder).await;
+            // "Transcript saved" is said only when the final pass did not fail (it says so itself).
+            let mut final_ok = true;
             if final_pass {
                 set_phase(&folder, Phase::Transcribing);
-                crate::audio::retranscription::run_final_pass(&app, &folder).await;
+                final_ok = crate::audio::retranscription::run_final_pass(&app, &folder).await;
             }
             set_phase(&folder, Phase::Speakers);
-            if let Err(e) = process_meeting(app.clone(), folder.clone(), true).await {
+            if let Err(e) = process_meeting(app.clone(), folder.clone(), final_ok).await {
                 log::error!("Speaker attribution failed: {e:#}");
             }
             // Dixit: the summary starts only on the final, attributed transcript.
@@ -243,12 +245,13 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
         for (folder, _pending, _in_use) in queue {
             log::info!("Resuming the post-call work of {}", folder.display());
             let resumed_at = chrono::Utc::now();
+            let mut final_ok = true;
             if needs_final_pass(&app, &folder).await {
                 set_phase(&folder, Phase::Transcribing);
-                crate::audio::retranscription::run_final_pass(&app, &folder).await;
+                final_ok = crate::audio::retranscription::run_final_pass(&app, &folder).await;
             }
             set_phase(&folder, Phase::Speakers);
-            if let Err(e) = process_meeting(app.clone(), folder.clone(), true).await {
+            if let Err(e) = process_meeting(app.clone(), folder.clone(), final_ok).await {
                 log::error!("Speaker attribution failed: {e:#}");
             }
             crate::summary::auto::after_final_transcript(&app, &folder, resumed_at).await;
