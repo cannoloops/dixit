@@ -847,21 +847,19 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
             }
         });
 
-        // Wait up to 10 minutes for transcription completion to prevent indefinite hangs
-        match tokio::time::timeout(
-            tokio::time::Duration::from_secs(600), // 10 minutes max
-            task_handle
-        ).await {
-            Ok(Ok(())) => {
+        // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
+        // merged and the meeting saved before the exit gives up, and the final pass rewrites
+        // the text from the audio at the next start anyway.
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst))).await {
+            Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
-            Ok(Err(e)) => {
+            Some(Err(e)) => {
                 warn!("⚠️ Transcription task completed with error: {:?}", e);
                 // Continue anyway - the worker may have processed most chunks
             }
-            Err(_) => {
-                warn!("⏱️ Transcription timeout (10 minutes) reached, continuing shutdown to prevent indefinite hang");
-                // Continue shutdown even on timeout - better to lose some chunks than hang forever
+            None => {
+                warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on");
             }
         }
 
@@ -1206,6 +1204,33 @@ pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool
 /// meeting folder's `.checkpoints`.
 const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 
+/// Dixit is quitting: the stop tail keeps its waits short enough to fit in `EXIT_STOP_LIMIT`.
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+fn live_queue_limit(exiting: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(if exiting { 60 } else { 600 })
+}
+
+/// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
+/// every half second (a quit can arrive while a long wait is running). `None`: time is up and
+/// the worker is stopped, so it cannot emit into the next recording.
+async fn wait_for_live_queue<T>(
+    mut worker: tokio::task::JoinHandle<T>,
+    limit: impl Fn() -> std::time::Duration,
+) -> Option<Result<T, tokio::task::JoinError>> {
+    let started = std::time::Instant::now();
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_millis(500), &mut worker).await {
+            Ok(done) => return Some(done),
+            Err(_) if started.elapsed() >= limit() => {
+                worker.abort();
+                return None;
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 async fn finished_within<F: std::future::Future<Output = ()>>(limit: std::time::Duration, work: F) -> bool {
     tokio::time::timeout(limit, work).await.is_ok()
 }
@@ -1241,6 +1266,7 @@ pub fn is_recording_now() -> bool {
 /// post-call work (final pass, speakers, summary) resumes at the next launch.
 pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     use tokio::time::{sleep, timeout, Duration};
+    EXITING.store(true, Ordering::SeqCst);
     // Stopped a moment ago and already saved as a meeting: nothing to wait for, quit in silence.
     if !is_recording_now() {
         let saved = match (row_expected(std::time::Instant::now()), app.try_state::<crate::state::AppState>()) {
@@ -1996,9 +2022,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quitting_does_not_wait_forever_for_the_stop() {
-        assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
-        assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
+    async fn quitting_cuts_short_the_wait_for_the_live_queue() {
+        use std::time::Duration;
+        assert!(live_queue_limit(true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
+        // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
+        let ended = Arc::new(AtomicBool::new(false));
+        struct OnDrop(Arc<AtomicBool>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let guard = OnDrop(ended.clone());
+        let worker = tokio::spawn(async move {
+            let _guard = guard;
+            std::future::pending::<()>().await
+        });
+        let exiting = Arc::new(AtomicBool::new(false));
+        let quit = exiting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            quit.store(true, Ordering::SeqCst);
+        });
+        let started = std::time::Instant::now();
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false) };
+        assert!(wait_for_live_queue(worker, limit).await.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
+        // A worker that finishes is simply awaited.
+        assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
     }
 
     #[test]
