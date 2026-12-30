@@ -64,6 +64,12 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     loadPreferences();
   }, [attempt]);
 
+  // The folder the core really records into: `save_folder` in the preferences is not used there.
+  const [recordingsFolder, setRecordingsFolder] = useState('');
+  useEffect(() => {
+    invoke<string>('get_default_recordings_folder_path').then(setRecordingsFolder).catch(console.error);
+  }, []);
+
   // Disk space of the recordings (walks the folder: computed once per visit)
   useEffect(() => {
     invoke<typeof space>('recordings_space_usage').then(setSpace).catch(console.error);
@@ -222,7 +228,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           <>
             <SettingRow
               label={t('saveLocation')}
-              description={<span className="break-all">{preferences.save_folder || t('defaultFolder')}</span>}
+              description={<span className="break-all">{recordingsFolder || t('defaultFolder')}</span>}
             >
               <Button variant="outline" size="sm" onClick={handleOpenFolder}>
                 <FolderOpen />

@@ -37,6 +37,8 @@ import { LANGUAGES } from '@/constants/languages';
 import { displayName } from '@/components/LanguageSelection';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import { Progress } from '../ui/progress';
+import { stageLabel } from '@/lib/batchStage';
+import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 import { t } from '@/i18n/recording';
 import { t as tApp } from '@/i18n/app';
 import { formatBytes } from '@/lib/utils';
@@ -304,7 +306,7 @@ export function ImportAudioDialog({
                     {status === 'validating' ? <Loader2 className="animate-spin" /> : <Upload />}
                     {status === 'validating' ? t('validating') : t('selectAudioFile')}
                   </Button>
-                  <p className="mt-2 text-xs text-muted-foreground">MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{getAudioFormatsDisplayList()}</p>
                 </div>
               )}
 
@@ -387,7 +389,7 @@ export function ImportAudioDialog({
             <div className="space-y-1">
               <Progress value={Math.min(progress.progress_percentage, 100)} className="h-1.5" />
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{progress.stage}</span>
+                <span>{stageLabel(progress.stage)}</span>
                 <span className="tabular-nums">{Math.round(progress.progress_percentage)}%</span>
               </div>
             </div>

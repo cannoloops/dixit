@@ -67,3 +67,9 @@
 .bn-container [data-prev-level="1"] { --prev-level: 1.25em; }
 .bn-container [data-prev-level="2"] { --prev-level: 1.125em; }
 .bn-container [data-prev-level="3"] { --prev-level: 1em; }
+
+/* BlockNote pads 54px on both sides: too much in a side column. The left keeps room for the
+   block handles; a table wider than the column scrolls. */
+.bn-container.bn-container .bn-editor {
+  padding-inline: 3rem 0.5rem;
+}
