@@ -223,7 +223,7 @@ pub(crate) fn collect_captions(
     while alive() {
         std::thread::sleep(Duration::from_secs(1));
         let visible = read();
-        LIVE.lock().unwrap().ingest(rec_start.elapsed().as_secs_f64(), &visible);
+        LIVE.lock().unwrap().ingest(crate::audio::recording_commands::position_since(rec_start), &visible);
         if last_write.elapsed() > Duration::from_secs(10) {
             write_json(&folder.join(CAPTIONS_FILE), &LIVE.lock().unwrap().turns());
             last_write = Instant::now();
@@ -284,7 +284,7 @@ fn start_native_transcription<R: Runtime>(
     NATIVE.lock().unwrap().started_by(session);
     match ax::start_native_transcription(pid) {
         Ok(ax::NativeStart::Started) => {
-            let offset = rec_start.elapsed().as_secs_f64();
+            let offset = crate::audio::recording_commands::position_since(rec_start);
             write_json(&folder.join(SESSION_FILE), &serde_json::json!({ "native_transcription_offset": offset }));
             use crate::i18n::tr;
             crate::autopilot::notify(

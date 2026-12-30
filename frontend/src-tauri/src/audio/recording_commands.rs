@@ -1354,6 +1354,32 @@ pub async fn get_recording_state() -> serde_json::Value {
     }
 }
 
+/// Seconds of pause so far in the current recording, the one in progress included. Remembered
+/// through the stop tail, when the manager has already left the global.
+fn paused_secs() -> f64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    match RECORDING_MANAGER.lock().unwrap().as_ref() {
+        Some(manager) => {
+            let paused = manager.get_total_pause_duration() + manager.get_current_pause_duration().unwrap_or(0.0);
+            LAST.store(paused.to_bits(), Ordering::SeqCst);
+            paused
+        }
+        None => f64::from_bits(LAST.load(Ordering::SeqCst)),
+    }
+}
+
+/// A wall-clock instant on the transcript's timeline. Audio and transcript skip the pauses (they
+/// count samples), so captions and notes must too, or after a pause they land that much later
+/// than the words they belong to.
+fn on_transcript_timeline(wall_secs: f64, paused_secs: f64) -> f64 {
+    (wall_secs - paused_secs).max(0.0)
+}
+
+/// Now, on the transcript's timeline, for a recording that started at `rec_start`.
+pub fn position_since(rec_start: std::time::Instant) -> f64 {
+    on_transcript_timeline(rec_start.elapsed().as_secs_f64(), paused_secs())
+}
+
 /// Get the meeting folder path for the current recording
 /// Returns the path if a meeting name was set and folder structure initialized
 #[tauri::command]
@@ -1885,6 +1911,14 @@ mod tests {
     async fn quitting_does_not_wait_forever_for_the_stop() {
         assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
         assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
+    }
+
+    #[test]
+    fn captions_and_notes_after_a_pause_stay_with_their_words() {
+        // 10 minutes of call, 4 of them paused: the transcript is at 6:00, not at 10:00.
+        assert_eq!(on_transcript_timeline(600.0, 240.0), 360.0);
+        assert_eq!(on_transcript_timeline(600.0, 0.0), 600.0);
+        assert_eq!(on_transcript_timeline(1.0, 1.5), 0.0);
     }
 
     #[test]

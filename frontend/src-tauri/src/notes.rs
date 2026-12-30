@@ -127,7 +127,8 @@ pub async fn recording_note_add<R: Runtime>(app: AppHandle<R>, text: String) -> 
         return Err("Nota vuota".into());
     }
     let folder = recording_folder().await?;
-    let secs = crate::audio::recording_commands::get_recording_state().await["recording_duration"]
+    // The active duration: the transcript's timeline leaves the pauses out.
+    let secs = crate::audio::recording_commands::get_recording_state().await["active_duration"]
         .as_f64()
         .unwrap_or(0.0);
     let mut notes = read_file(&folder);
