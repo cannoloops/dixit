@@ -43,11 +43,20 @@ pub fn speaker_letter(mut n: u32) -> String {
     out.iter().rev().collect()
 }
 
+/// A turn names a segment when they share this much time, or half of a shorter segment.
+const MIN_OVERLAP_SECS: f64 = 1.0;
+
+/// Segments with a name of their own that a cluster needs before the name spreads to its other
+/// segments: one late caption on a voice named nowhere else called twenty minutes "Anna".
+// ponytail: a count, not a share of the cluster's time; weigh by seconds if wrong fills show up.
+const MIN_FILL_VOTES: usize = 2;
+
 fn best_overlap(turns: &[Turn], seg: &SegmentInfo) -> Option<String> {
     turns
         .iter()
         .map(|t| (t, seg.end.min(t.end) - seg.start.max(t.start)))
-        .filter(|(_, overlap)| *overlap > 0.0)
+        // The tail of the previous speaker's turn brushing a long sentence is not its name.
+        .filter(|(_, overlap)| *overlap > 0.0 && *overlap >= MIN_OVERLAP_SECS.min((seg.end - seg.start) / 2.0))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(t, _)| t.name.clone())
 }
@@ -90,6 +99,21 @@ pub fn assign_names(
     renames: &HashMap<String, String>,
     me: &str,
 ) -> Vec<String> {
+    assign_names_with_evidence(segs, native, captions, known, renames, me).into_iter().map(|n| n.0).collect()
+}
+
+/// As `assign_names`, with whether each name is evidence of who speaks: said by Teams or Meet
+/// for that very segment, or given by the user with a rename. A name spread from the rest of
+/// the cluster or recalled by the voice memory is not: learning from it would teach the memory
+/// its own guesses.
+pub fn assign_names_with_evidence(
+    segs: &[SegmentInfo],
+    native: &[Turn],
+    captions: &[Turn],
+    known: &HashMap<u32, String>,
+    renames: &HashMap<String, String>,
+    me: &str,
+) -> Vec<(String, bool)> {
     let direct: Vec<Option<String>> = segs
         .iter()
         .map(|s| match s.source {
@@ -118,6 +142,7 @@ pub fn assign_names(
             // Most votes; ties broken alphabetically so reruns are stable.
             v.into_iter()
                 .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(a.0)))
+                .filter(|(_, votes)| *votes >= MIN_FILL_VOTES)
                 .map(|(name, _)| (c, name.to_string()))
         })
         .collect();
@@ -125,13 +150,17 @@ pub fn assign_names(
     segs.iter()
         .zip(direct)
         .map(|(s, name)| {
+            let direct = name.is_some();
             let label = name
                 .or_else(|| s.cluster.and_then(|c| cluster_name.get(&c).or_else(|| known.get(&c)).cloned()))
                 .unwrap_or_else(|| match s.cluster {
                     Some(c) => format!("Parlante {}", speaker_letter(c)),
                     None => "Altri".to_string(),
                 });
-            renames.get(&label).cloned().unwrap_or(label)
+            match renames.get(&label) {
+                Some(renamed) => (renamed.clone(), true),
+                None => (label, direct),
+            }
         })
         .collect()
 }
@@ -147,15 +176,35 @@ mod tests {
         Turn { name: name.into(), text: String::new(), start, end }
     }
     #[test]
+    fn one_brushing_caption_does_not_name_twenty_minutes() {
+        let segs: Vec<SegmentInfo> = (0..40).map(|i| seg(i, i as f64 * 30.0, i as f64 * 30.0 + 28.0, Source::Others, Some(0))).collect();
+        // 0.1 s of the previous speaker's turn on a 28 s sentence: not its name.
+        let out = names(&segs, &[], &[turn("Verdi Anna", 27.9, 29.5), turn("Verdi Anna", 57.9, 59.5)], &[]);
+        assert!(out.iter().all(|n| n == "Parlante A"), "{out:?}");
+        // One real caption names its own segment and no other.
+        let out = names(&segs, &[], &[turn("Verdi Anna", 30.0, 58.0)], &[]);
+        assert_eq!(out.iter().filter(|n| *n == "Verdi Anna").count(), 1);
+        // Two segments said by Teams: the voice has a name.
+        let out = names(&segs, &[], &[turn("Verdi Anna", 30.0, 58.0), turn("Verdi Anna", 90.0, 118.0)], &[]);
+        assert!(out.iter().all(|n| n == "Verdi Anna"));
+        // A short segment needs half of itself, not a full second.
+        assert_eq!(names(&[seg(0, 0.0, 0.8, Source::Others, None)], &[], &[turn("Verdi Anna", 0.3, 2.0)], &[]), vec!["Verdi Anna"]);
+    }
+
+    #[test]
     fn a_placeholder_from_teams_is_not_a_person() {
-        let segs = [seg(0, 0.0, 5.0, Source::Others, Some(0)), seg(1, 6.0, 10.0, Source::Others, Some(0))];
-        let captions = [turn("Relatore 1", 0.0, 5.0)];
-        assert_eq!(names(&segs, &[], &captions, &[]), vec!["Parlante A", "Parlante A"]);
+        let segs = [
+            seg(0, 0.0, 5.0, Source::Others, Some(0)),
+            seg(1, 6.0, 10.0, Source::Others, Some(0)),
+            seg(2, 11.0, 15.0, Source::Others, Some(0)),
+        ];
+        let captions = [turn("Relatore 1", 0.0, 5.0), turn("Relatore 1", 6.0, 10.0)];
+        assert_eq!(names(&segs, &[], &captions, &[]), vec!["Parlante A"; 3]);
         // A real name elsewhere in the cluster still names it all.
-        let with_name = [turn("Relatore 1", 0.0, 5.0), turn("Rossi Mario", 6.0, 10.0)];
-        assert_eq!(names(&segs, &[], &with_name, &[]), vec!["Rossi Mario", "Rossi Mario"]);
+        let with_name = [turn("Relatore 1", 0.0, 5.0), turn("Rossi Mario", 6.0, 10.0), turn("Rossi Mario", 11.0, 15.0)];
+        assert_eq!(names(&segs, &[], &with_name, &[]), vec!["Rossi Mario"; 3]);
         // A rename made when the placeholder was shown as a speaker still applies.
-        assert_eq!(names(&segs, &[], &captions, &[("Relatore 1", "Bianchi Anna")]), vec!["Bianchi Anna", "Bianchi Anna"]);
+        assert_eq!(names(&segs, &[], &captions, &[("Relatore 1", "Bianchi Anna")]), vec!["Bianchi Anna"; 3]);
         // A native transcript with a placeholder does not hide the caption that has the name.
         assert_eq!(names(&segs[..1], &[turn("Speaker 1", 0.0, 5.0)], &[turn("Rossi Mario", 0.0, 5.0)], &[]), vec!["Rossi Mario"]);
     }

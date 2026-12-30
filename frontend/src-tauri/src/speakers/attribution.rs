@@ -3,7 +3,7 @@
 
 use super::cluster::{centroids, cluster, SAME_SPEAKER_THRESHOLD};
 use super::embedder::Embedder;
-use super::naming::{assign_names, classify_source, SegmentInfo, Source, Turn};
+use super::naming::{assign_names_with_evidence, classify_source, SegmentInfo, Source, Turn};
 pub use super::tracks::{MIC_TRACK, SYS_TRACK};
 use super::transcript_io::{parse_teams_docx, parse_vtt, write_teams_md};
 use super::voices::Voices;
@@ -295,7 +295,8 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
     let meeting = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let known: HashMap<u32, String> =
         voices.iter().filter_map(|(c, v)| memory.recognize(v, &meeting).map(|name| (*c, name))).collect();
-    let names = assign_names(&infos, &native, &captions, &known, &renames, me);
+    let (names, direct): (Vec<String>, Vec<bool>) =
+        assign_names_with_evidence(&infos, &native, &captions, &known, &renames, me).into_iter().unzip();
 
     if let Some(arr) = transcripts["segments"].as_array_mut() {
         for (seg, name) in arr.iter_mut().zip(&names) {
@@ -321,7 +322,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
 
     Ok(Outcome {
         title,
-        voices: named_voices(&infos, &names, &voices, me),
+        voices: named_voices(&infos, &names, &direct, &voices, me),
         speakers: segs.iter().zip(names).map(|(s, n)| (s.start, n)).collect(),
         md,
     })
@@ -338,13 +339,15 @@ const MIN_NAME_SHARE: f64 = 0.75;
 /// Each remote cluster's dominant final name (by time) with its print; generic labels, clusters
 /// with little speech or no dominant name skipped. The user's own Teams turns are left out: prints
 /// come from system audio, where the user's voice is not, so those turns are caption lag.
-fn named_voices(infos: &[SegmentInfo], names: &[String], voices: &ClusterVoices, me: &str) -> Vec<(String, Vec<f32>)> {
+/// Only `direct` names count (see `assign_names_with_evidence`): the 30 seconds and the share are
+/// of speech Teams, Meet or the user put that name on, not of what was filled in around it.
+fn named_voices(infos: &[SegmentInfo], names: &[String], direct: &[bool], voices: &ClusterVoices, me: &str) -> Vec<(String, Vec<f32>)> {
     voices
         .iter()
         .filter_map(|(c, print)| {
             let mut secs: HashMap<&str, f64> = HashMap::new();
-            for (info, name) in infos.iter().zip(names) {
-                if info.source == Source::Others && info.cluster == Some(*c) && !super::naming::is_me(name, me) {
+            for ((info, name), direct) in infos.iter().zip(names).zip(direct) {
+                if *direct && info.source == Source::Others && info.cluster == Some(*c) && !super::naming::is_me(name, me) {
                     *secs.entry(name.as_str()).or_default() += info.end - info.start;
                 }
             }
@@ -365,8 +368,23 @@ mod tests {
     fn my_own_teams_name_is_never_learned() {
         let infos = [SegmentInfo { seq: 0, start: 0.0, end: 40.0, source: Source::Others, cluster: Some(0) }];
         let voices = ClusterVoices::from([(0, vec![1.0; 4])]);
-        assert!(named_voices(&infos, &["Manuguerra Vito".into()], &voices, "Manuguerra").is_empty());
-        assert_eq!(named_voices(&infos, &["Rossi Mario".into()], &voices, "Manuguerra").len(), 1);
+        assert!(named_voices(&infos, &["Manuguerra Vito".into()], &[true], &voices, "Manuguerra").is_empty());
+        assert_eq!(named_voices(&infos, &["Rossi Mario".into()], &[true], &voices, "Manuguerra").len(), 1);
+    }
+
+    #[test]
+    fn a_name_filled_in_or_recalled_teaches_nothing() {
+        // Twenty minutes of one voice; Teams named two short segments, the rest is filled in.
+        let infos: Vec<SegmentInfo> =
+            (0..40).map(|i| SegmentInfo { seq: i, start: i as f64 * 30.0, end: i as f64 * 30.0 + 28.0, source: Source::Others, cluster: Some(0) }).collect();
+        let names = vec!["Verdi Anna".to_string(); 40];
+        let voices = ClusterVoices::from([(0, vec![1.0; 4])]);
+        let mut direct = vec![false; 40];
+        assert!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").is_empty(), "recalled by the memory only");
+        direct[3] = true;
+        assert!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").is_empty(), "28 s said by Teams: too little");
+        direct[4] = true;
+        assert_eq!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").len(), 1, "56 s said by Teams");
     }
 
     #[test]
@@ -380,7 +398,8 @@ mod tests {
                     (SegmentInfo { seq: 0, start: t - secs, end: t, source: Source::Others, cluster: Some(0) }, n.to_string())
                 })
                 .unzip();
-            named_voices(&infos, &names, &ClusterVoices::from([(0, vec![1.0; 4])]), "Manuguerra").into_iter().map(|v| v.0).collect()
+            let direct = vec![true; names.len()];
+            named_voices(&infos, &names, &direct, &ClusterVoices::from([(0, vec![1.0; 4])]), "Manuguerra").into_iter().map(|v| v.0).collect()
         };
         // Laptop speakers, check formazione 2 Nov: one cluster, three remote voices.
         assert!(learned(&[("Paola Neri", 156.0), ("Greco Luigi", 133.0), ("Manuguerra Vito", 76.0), ("Ricci Dario", 25.0)]).is_empty());
