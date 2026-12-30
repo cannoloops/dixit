@@ -184,7 +184,8 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
                 "name": "live_transcript",
                 "description": "What was said in the last N minutes of the call Dixit is recording right now, \
                     one line per turn: [mm:ss] Speaker: text (mm:ss from recording start). Speaker names are \
-                    available on Teams calls with live captions; otherwise lines have no speaker. Fast live \
+                    available live only on Teams calls with captions; on other calls (Google Meet included) lines have \
+                    no speaker here, and the names arrive with the saved meeting (get_meeting). Fast live \
                     transcript: expect recognition errors.",
                 "inputSchema": {"type": "object", "properties": {
                     "minutes": {"type": "number", "description": "How many minutes back (default 5)"}
@@ -270,7 +271,7 @@ async fn live_transcript(minutes: f64) -> String {
         .into_iter()
         .map(|s| Turn { name: String::new(), text: s.text, start: s.audio_start_time, end: s.audio_end_time })
         .collect();
-    format!("(No speaker names: Teams live captions are not available for this call.)\n{}", render(&segments, now, minutes))
+    format!("(No speaker names during the call: they are live only on Teams calls with captions. The saved meeting has them when Dixit could tell the speakers.)\n{}", render(&segments, now, minutes))
 }
 
 async fn start_transcription(args: &Value) -> Result<String, String> {
