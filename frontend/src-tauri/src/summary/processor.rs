@@ -800,6 +800,7 @@ mod tests {
         assert!(prompt.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("<summaries>"));
     }
+
     #[test]
     fn rows_of_pipes_become_real_tables() {
         let template = crate::summary::templates::get_template("sal").unwrap();
