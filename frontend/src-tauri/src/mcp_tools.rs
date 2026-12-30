@@ -45,7 +45,7 @@ pub fn definitions() -> Vec<Value> {
                 "include_notes": {"type": "boolean", "description": "Include the user's notes (default true)"},
                 "include_transcript": {"type": "boolean", "description": "Include the transcript (default true); false for metadata, summary and notes only"},
                 "transcript_offset": {"type": "integer", "description": "First transcript line to return (default 0); continue with `next_transcript_offset` from the reply"},
-                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). In markdown only the first page has the header and the summary: later pages are transcript lines to append"},
+                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). Only the first page (offset 0) carries the summary; in markdown later pages are just transcript lines to append"},
                 "format": {"type": "string", "enum": ["json", "markdown"], "description": "Default json"}
             }, "required": ["id"]},
             "annotations": read_only,
@@ -244,7 +244,10 @@ fn note_json(n: &Note) -> Value {
 
 fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value {
     let mut v = brief_json(&m.brief);
-    v["summary"] = json!(m.summary);
+    // As in markdown, a later page of the transcript does not repeat the summary.
+    if page.is_none_or(|p| p.from == 0) {
+        v["summary"] = json!(m.summary);
+    }
     if let Some(p) = page {
         v["transcript"] = m.lines[p.from..p.to].iter().map(line_json).collect();
         v["transcript_offset"] = json!(p.from);
@@ -690,6 +693,17 @@ mod tests {
         let results = crate::api::search_results(&p, "xml").await.unwrap();
         assert_eq!(results[0].transcript_offset, None);
         assert!(serde_json::to_value(&results[0]).unwrap().get("transcriptOffset").is_none());
+    }
+
+    #[tokio::test]
+    async fn json_pages_after_the_first_do_not_repeat_the_summary() {
+        let p = fixture().await;
+        let first = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_limit": 1})).await);
+        assert!(first["summary"].as_str().is_some_and(|s| !s.is_empty()), "{first}");
+        let later = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": 1})).await);
+        assert!(later.get("summary").is_none() && later["transcript"].as_array().is_some_and(|t| !t.is_empty()), "{later}");
+        let no_transcript = parse(call(&p, "get_meeting", &json!({"id": "m1", "include_transcript": false})).await);
+        assert!(no_transcript["summary"].as_str().is_some());
     }
 
     #[tokio::test]
