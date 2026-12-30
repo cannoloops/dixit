@@ -260,17 +260,20 @@ async fn live_transcript(minutes: f64) -> String {
     if !rc::is_recording().await {
         return "No call in progress: Dixit is not recording.".to_string();
     }
-    let now = rc::get_recording_state().await["recording_duration"].as_f64().unwrap_or(f64::MAX);
+    // Turn times do not run during a pause, so "now" is the time recorded, not the time since the
+    // start: after a 10-minute pause the last 5 minutes came out empty.
+    let state = rc::get_recording_state().await;
+    let now = state["active_duration"].as_f64().or_else(|| state["recording_duration"].as_f64()).unwrap_or(f64::MAX);
     let captions = crate::teams::live_captions();
-    if !captions.is_empty() {
-        return render(&captions, now, minutes);
-    }
     let segments: Vec<Turn> = rc::get_transcript_history()
         .await
         .unwrap_or_default()
         .into_iter()
         .map(|s| Turn { name: String::new(), text: s.text, start: s.audio_start_time, end: s.audio_end_time })
         .collect();
+    if captions_are_live(&captions, &segments) {
+        return render(&captions, now, minutes);
+    }
     format!("(No speaker names during the call: they are live only on Teams calls with captions. The saved meeting has them when Dixit could tell the speakers.)\n{}", render(&segments, now, minutes))
 }
 
@@ -361,6 +364,17 @@ fn clock(secs: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// Captions that stopped (turned off in Teams, window closed) while Dixit's own transcription
+/// goes on are a thing of the past: the reply comes from the transcription again.
+/// ponytail: all or nothing; splice captions up to their last turn and the transcription after it
+/// if the names of the earlier part turn out to matter.
+const CAPTIONS_STALE_SECS: f64 = 90.0;
+
+fn captions_are_live(captions: &[Turn], segments: &[Turn]) -> bool {
+    let last = |turns: &[Turn]| turns.iter().map(|t| t.end).fold(f64::MIN, f64::max);
+    !captions.is_empty() && last(captions) + CAPTIONS_STALE_SECS >= last(segments)
+}
+
 /// Turns that end within the last `minutes` before `now` (seconds from recording start).
 fn render(turns: &[Turn], now: f64, minutes: f64) -> String {
     let from = now - minutes * 60.0;
@@ -384,6 +398,15 @@ mod tests {
 
     fn turn(name: &str, text: &str, start: f64, end: f64) -> Turn {
         Turn { name: name.into(), text: text.into(), start, end }
+    }
+
+    #[test]
+    fn stale_captions_give_way_to_the_transcription() {
+        let captions = [turn("Rossi Mario", "con i sottotitoli", 10.0, 600.0)];
+        assert!(captions_are_live(&captions, &[])); // nothing else to show
+        assert!(captions_are_live(&captions, &[turn("", "in pari", 640.0, 650.0)]));
+        assert!(!captions_are_live(&captions, &[turn("", "sottotitoli spenti da un pezzo", 900.0, 910.0)]));
+        assert!(!captions_are_live(&[], &[turn("", "solo trascrizione", 1.0, 2.0)]));
     }
 
     #[test]
