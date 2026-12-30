@@ -942,6 +942,14 @@ export function ModelSettingsModal({
           </div>
         </div>
 
+        {modelConfig.provider === 'openrouter' && openRouterError && (
+          <div role="alert" className="space-y-1">
+            <p className="text-sm text-error">{t('loadOpenRouterFailed')}</p>
+            <p className="break-words text-xs text-muted-foreground">{openRouterError}</p>
+            <Button type="button" variant="outline" size="sm" onClick={loadOpenRouterModels}>{t('retry')}</Button>
+          </div>
+        )}
+
         {/* Custom OpenAI Configuration Section */}
         {modelConfig.provider === 'custom-openai' && (
           <div className="space-y-4 border-t border-border pt-4">
@@ -1231,6 +1239,11 @@ export function ModelSettingsModal({
                       {t('downloadOllama')}
                     </Button>
                     <p className="text-xs text-muted-foreground">{t('ollamaAfterInstall')}</p>
+                  </div>
+                ) : error && endpointValidationState !== 'invalid' ? (
+                  <div role="alert" className="space-y-1">
+                    <p className="text-sm text-error">{t('loadOllamaFailed')}</p>
+                    <p className="break-words text-xs text-muted-foreground">{error}</p>
                   </div>
                 ) : (
                   /* Show model download option when Ollama is installed but no models */
