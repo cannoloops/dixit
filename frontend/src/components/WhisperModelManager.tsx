@@ -190,15 +190,12 @@ export function ModelManager({
 
   // Set up event listeners for download progress
   useEffect(() => {
-    let unlistenProgress: (() => void) | null = null;
-    let unlistenComplete: (() => void) | null = null;
-    let unlistenError: (() => void) | null = null;
-
-    const setupListeners = async () => {
+    const pending: Promise<() => void>[] = [];
+    const setupListeners = () => {
       console.log('[ModelManager] Setting up event listeners...');
 
       // Download progress with throttling
-      unlistenProgress = await listen<{ modelName: string; progress: number }>(
+      pending.push(listen<{ modelName: string; progress: number }>(
         'model-download-progress',
         (event) => {
           const { modelName, progress } = event.payload;
@@ -223,10 +220,10 @@ export function ModelManager({
             );
           }
         }
-      );
+      ));
 
       // Download complete
-      unlistenComplete = await listen<{ modelName: string }>(
+      pending.push(listen<{ modelName: string }>(
         'model-download-complete',
         (event) => {
           const { modelName } = event.payload;
@@ -264,10 +261,10 @@ export function ModelManager({
             }
           }
         }
-      );
+      ));
 
       // Download error
-      unlistenError = await listen<{ modelName: string; error: string }>(
+      pending.push(listen<{ modelName: string; error: string }>(
         'model-download-error',
         (event) => {
           const { modelName, error } = event.payload;
@@ -301,16 +298,14 @@ export function ModelManager({
             }
           });
         }
-      );
+      ));
     };
 
     setupListeners();
 
     return () => {
       console.log('[ModelManager] Cleaning up event listeners...');
-      if (unlistenProgress) unlistenProgress();
-      if (unlistenComplete) unlistenComplete();
-      if (unlistenError) unlistenError();
+      pending.forEach((p) => p.then((stop) => stop(), () => {}));
       for (const timer of cancellationReconcileTimersRef.current.values()) {
         clearTimeout(timer);
       }
