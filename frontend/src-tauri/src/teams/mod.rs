@@ -222,6 +222,10 @@ pub(crate) fn collect_captions(
     let mut last_write = Instant::now();
     while alive() {
         std::thread::sleep(Duration::from_secs(1));
+        // Paused: nothing is recorded, and what is said would all land on the pause's instant.
+        if crate::audio::recording_commands::is_paused_now() {
+            continue;
+        }
         let visible = read();
         LIVE.lock().unwrap().ingest(crate::audio::recording_commands::position_since(rec_start), &visible);
         if last_write.elapsed() > Duration::from_secs(10) {
