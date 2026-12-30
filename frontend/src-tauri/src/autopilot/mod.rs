@@ -32,6 +32,8 @@ static CANCELLED_FOLDER: Lazy<Mutex<Option<PathBuf>>> = Lazy::new(|| Mutex::new(
 static CANCELLING: AtomicBool = AtomicBool::new(false);
 /// "Annulla" pressed while the auto-start was still bringing the recording up.
 static PENDING_CANCEL: AtomicBool = AtomicBool::new(false);
+/// «Annulla» pressed with nothing running: the loop tells the tracker to stop retrying a failed start.
+static CANCEL_RETRIES: AtomicBool = AtomicBool::new(false);
 /// Platform of a call the user started recording by hand; the loop takes it over on its next tick.
 static ADOPTED: Lazy<Mutex<Option<Platform>>> = Lazy::new(|| Mutex::new(None));
 
@@ -163,6 +165,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                 }
             }
 
+            if CANCEL_RETRIES.swap(false, Ordering::SeqCst) {
+                tracker.cancel_retries();
+            }
             match tracker.observe(Instant::now(), &obs, recording) {
                 // A manual start is adopting this call right now: it becomes the session.
                 Some(Action::Start(_)) if current_session().is_some() => seen_recording = false,
@@ -377,6 +382,9 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
             // The auto-start is still bringing the recorder up: the loop cancels right after.
             log::info!("Cancel requested during auto-start; will cancel once recording is up");
             PENDING_CANCEL.store(true, Ordering::SeqCst);
+        } else {
+            // Neither a session nor a recording: a start has just failed and is about to be retried.
+            CANCEL_RETRIES.store(true, Ordering::SeqCst);
         }
         return Ok(());
     }

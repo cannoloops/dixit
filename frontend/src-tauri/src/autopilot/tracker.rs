@@ -118,6 +118,15 @@ impl CallTracker {
         self.suppressed = true;
     }
 
+    /// «Annulla» between a failed start and its retry: the user said no, no more starts until
+    /// this call ends. Nothing to do when no start has failed.
+    pub fn cancel_retries(&mut self) {
+        if self.failed_starts > 0 {
+            self.suppressed = true;
+            self.retry_at = None;
+        }
+    }
+
     /// The start asked by `Action::Start` failed. False: it will be asked again in `START_RETRY`.
     /// True: that was the last attempt, no more starts until this call ends (and the user is told).
     /// `may_work_later` false (a missing model, a refused permission): no retry at all.
@@ -254,6 +263,18 @@ mod tests {
         assert_eq!(tr.new_call(), None);
         assert_eq!(run(&mut tr, t0, 16, 18, &MIC_TEAMS, false), vec![(16, Action::Start(Platform::Teams))], "no wait left from the old call");
         assert!(!tr.start_failed(at(16), true), "and a first failure is a first failure");
+    }
+
+    #[test]
+    fn annulla_after_a_failed_start_stops_the_retries() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        tr.cancel_retries(); // nothing failed: the next call still starts
+        assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
+        assert!(!tr.start_failed(t0 + Duration::from_secs(5), true));
+        tr.cancel_retries();
+        assert!(run(&mut tr, t0, 6, 600, &MIC_TEAMS, false).is_empty(), "no retry in this call");
+        run(&mut tr, t0, 600, 650, &NOTHING, false);
+        assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
     }
 
     #[test]
