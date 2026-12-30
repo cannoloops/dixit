@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Mic, Volume2, Accessibility } from 'lucide-react';
 import { toast } from 'sonner';
@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import type { PermissionStatus } from '@/types/onboarding';
 import type { AutopilotSettingsValue } from '@/components/AutopilotSettings';
 import { Button } from '@/components/ui/button';
+import { readPermissions, systemAudioAfterPrompt } from '@/lib/permissions';
 import { OnboardingContainer } from '../OnboardingContainer';
 import { PermissionRow } from '../shared';
 import { useOnboarding } from '@/contexts/OnboardingContext';
@@ -21,32 +22,42 @@ export function PermissionsStep() {
   const [displayName, setDisplayName] = useState('');
 
   useEffect(() => {
-    invoke<boolean>('autopilot_request_accessibility', { prompt: false })
-      .then((ok) => setAccessibility(ok ? 'authorized' : 'not_determined'))
-      .catch(console.error);
     invoke<AutopilotSettingsValue>('autopilot_get_settings')
       .then((s) => setDisplayName(s.user_display_name))
       .catch(console.error);
   }, []);
 
-  // macOS grants Accessibility in System Settings, whenever the user gets there.
+  // macOS grants permissions in its own dialogs and in System Settings, whenever the user gets
+  // there: keep reading the real state.
   useEffect(() => {
-    if (accessibility === 'authorized') return;
-    const timer = setInterval(() => {
-      invoke<boolean>('autopilot_request_accessibility', { prompt: false })
-        .then((ok) => ok && setAccessibility('authorized'))
+    const sync = () =>
+      readPermissions()
+        .then((real) => {
+          if (real.microphone !== 'not_determined') setPermissionStatus('microphone', real.microphone);
+          if (real.system_audio !== 'not_determined') setPermissionStatus('systemAudio', real.system_audio);
+          if (real.accessibility === 'authorized') setAccessibility('authorized');
+        })
         .catch(console.error);
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [accessibility]);
+    sync();
+    const timer = setInterval(sync, 2000);
+    window.addEventListener('focus', sync);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', sync);
+    };
+  }, [setPermissionStatus]);
 
   const handleAccessibilityAction = async () => {
+    // Asked already: macOS does not show its prompt twice, so open the right pane.
+    if (accessibility === 'denied') {
+      await invoke('open_system_settings', { preferencePane: 'Privacy_Accessibility' }).catch(() =>
+        toast.error(t('openSettingsFailed'), { description: t('accessibilityDenied') })
+      );
+      return;
+    }
     await invoke<boolean>('autopilot_request_accessibility', { prompt: true });
     // Still missing after a few seconds: show where to fix it.
-    setTimeout(async () => {
-      const ok = await invoke<boolean>('autopilot_request_accessibility', { prompt: false });
-      setAccessibility(ok ? 'authorized' : 'denied');
-    }, 4000);
+    setTimeout(() => setAccessibility((now) => (now === 'authorized' ? now : 'denied')), 4000);
   };
 
   const saveDisplayName = async () => {
@@ -58,21 +69,6 @@ export function PermissionsStep() {
       toast.error(t('nameNotSaved'), { description: String(error) });
     }
   };
-
-  // Check permissions - only logs current state, doesn't auto-authorize
-  // Actual permission checks are done via explicit user actions (clicking Enable)
-  const checkPermissions = useCallback(async () => {
-    console.log('[PermissionsStep] Current permission states:');
-    console.log(`  - Microphone: ${permissions.microphone}`);
-    console.log(`  - System Audio: ${permissions.systemAudio}`);
-    // Don't auto-set permissions based on device availability
-    // Permissions should only be set after explicit user action via Enable button
-  }, [permissions.microphone, permissions.systemAudio]);
-
-  // Check permissions on mount
-  useEffect(() => {
-    checkPermissions();
-  }, [checkPermissions]);
 
   // Request microphone permission
   const handleMicrophoneAction = async () => {
@@ -90,15 +86,9 @@ export function PermissionsStep() {
     setPending('microphone');
     try {
       console.log('[PermissionsStep] Triggering microphone permission...');
-      const granted = await invoke<boolean>('trigger_microphone_permission');
-      console.log('[PermissionsStep] Microphone permission result:', granted);
-
-      if (granted) {
-        setPermissionStatus('microphone', 'authorized');
-      } else {
-        // Permission was denied or dialog was dismissed
-        setPermissionStatus('microphone', 'denied');
-      }
+      await invoke<boolean>('trigger_microphone_permission');
+      // Not answered yet stays "not asked": the polling above picks up the answer.
+      setPermissionStatus('microphone', (await readPermissions()).microphone);
     } catch (err) {
       console.error('[PermissionsStep] Failed to request microphone permission:', err);
       setPermissionStatus('microphone', 'denied');
@@ -123,19 +113,9 @@ export function PermissionsStep() {
     setPending('systemAudio');
     try {
       console.log('[PermissionsStep] Triggering Audio Capture permission...');
-      // Backend creates Core Audio tap, captures audio, and verifies it's not silence
-      // Returns true if permission granted and audio verified, false if denied (silence)
-      const granted = await invoke<boolean>('trigger_system_audio_permission_command');
-      console.log('[PermissionsStep] System audio permission result:', granted);
-
-      if (granted) {
-        setPermissionStatus('systemAudio', 'authorized');
-        console.log('[PermissionsStep] Audio Capture permission verified - audio is not silence');
-      } else {
-        // Permission was denied (audio is silence)
-        setPermissionStatus('systemAudio', 'denied');
-        console.log('[PermissionsStep] Audio Capture permission denied - audio is silence');
-      }
+      const triggered = await invoke<boolean>('trigger_system_audio_permission_command');
+      const real = (await readPermissions()).system_audio;
+      setPermissionStatus('systemAudio', systemAudioAfterPrompt(real, triggered));
     } catch (err) {
       console.error('[PermissionsStep] Failed to request system audio permission:', err);
       setPermissionStatus('systemAudio', 'denied');
