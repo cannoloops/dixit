@@ -72,6 +72,8 @@ impl Voices {
         let mut scored: Vec<(f32, &str)> = self
             .0
             .iter()
+            // A placeholder learned by an older version ("Relatore 1") is nobody's voice.
+            .filter(|(name, _)| !super::naming::is_generic(name))
             .filter_map(|(name, prints)| {
                 let print = centered(&mean_voice(prints.iter().filter(|(m, _)| m.as_str() != meeting).map(|(_, p)| p))?);
                 Some((print.iter().zip(&voice).map(|(a, b)| a * b).sum(), name.as_str()))
@@ -118,6 +120,14 @@ mod tests {
         assert_eq!(m.recognize(&voice(0, 6, 0.2), "2026-10-02 SAL").as_deref(), Some("Rossi Mario"));
         assert_eq!(m.recognize(&voice(1, 5, 0.2), "2026-10-02 SAL").as_deref(), Some("Bianchi Anna"));
         assert_eq!(m.recognize(&voice(2, 7, 0.1), "2026-10-02 SAL"), None); // a stranger
+    }
+
+    #[test]
+    fn a_placeholder_already_in_the_memory_names_nobody() {
+        let mut m = Voices::default();
+        m.learn("2026-10-01 SAL", &[("Relatore 1".into(), voice(0, 7, 0.1)), ("Bianchi Anna".into(), voice(1, 7, 0.1))]);
+        assert_eq!(m.recognize(&voice(0, 6, 0.2), "2026-10-02 SAL"), None);
+        assert_eq!(m.recognize(&voice(1, 5, 0.2), "2026-10-02 SAL").as_deref(), Some("Bianchi Anna"));
     }
 
     #[test]

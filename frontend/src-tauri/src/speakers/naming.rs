@@ -52,9 +52,22 @@ fn best_overlap(turns: &[Turn], seg: &SegmentInfo) -> Option<String> {
         .map(|(t, _)| t.name.clone())
 }
 
-/// Labels no real person carries ("Parlante A", "Altri"): never learned as a voice.
+/// Labels no real person carries: Dixit's own ("Parlante A", "Altri") and the placeholders of
+/// Teams, Meet and transcript files for a voice they could not name ("Relatore 1", "Speaker 2",
+/// "Unknown", "Guest"). Never a participant, never learned as a voice, never sent to the summary.
 pub fn is_generic(name: &str) -> bool {
-    name == "Altri" || name.starts_with("Parlante ")
+    let name = name.trim().to_lowercase();
+    // "Speaker 1", "Relatore 12", "Parlante AB": the word, then only a number or a short letter code.
+    let numbered = |word: &str| {
+        name.strip_prefix(word).is_some_and(|rest| {
+            let code = rest.trim();
+            rest.is_empty()
+                || (rest.starts_with(' ') && code.len() <= 3 && code.chars().all(|c| c.is_ascii_alphanumeric()))
+        })
+    };
+    ["altri", "unknown", "unknown speaker", "guest", "ospite", "sconosciuto", "utente sconosciuto"].contains(&name.as_str())
+        || name.starts_with("parlante ")
+        || ["relatore", "speaker", "oratore"].iter().any(|w| numbered(w))
 }
 
 /// `name` (from Teams) is the user: it carries every word of `me` ("Manuguerra" in "Manuguerra Vito").
@@ -82,8 +95,13 @@ pub fn assign_names(
         .map(|s| match s.source {
             Source::Me => Some(me.to_string()),
             // Teams names the user's own turns too: on system audio that is crosstalk or caption lag.
-            Source::Others => best_overlap(native, s)
-                .or_else(|| best_overlap(captions, s))
+            // A placeholder ("Relatore 1") is not a name: the segment falls back on its cluster,
+            // unless the user has renamed that placeholder to a person.
+            Source::Others => [native, captions]
+                .into_iter()
+                .find_map(|turns| {
+                    best_overlap(turns, s).and_then(|n| if is_generic(&n) { renames.get(&n).cloned() } else { Some(n) })
+                })
                 .map(|n| if is_me(&n, me) { me.to_string() } else { n }),
         })
         .collect();
@@ -128,6 +146,20 @@ mod tests {
     fn turn(name: &str, start: f64, end: f64) -> Turn {
         Turn { name: name.into(), text: String::new(), start, end }
     }
+    #[test]
+    fn a_placeholder_from_teams_is_not_a_person() {
+        let segs = [seg(0, 0.0, 5.0, Source::Others, Some(0)), seg(1, 6.0, 10.0, Source::Others, Some(0))];
+        let captions = [turn("Relatore 1", 0.0, 5.0)];
+        assert_eq!(names(&segs, &[], &captions, &[]), vec!["Parlante A", "Parlante A"]);
+        // A real name elsewhere in the cluster still names it all.
+        let with_name = [turn("Relatore 1", 0.0, 5.0), turn("Rossi Mario", 6.0, 10.0)];
+        assert_eq!(names(&segs, &[], &with_name, &[]), vec!["Rossi Mario", "Rossi Mario"]);
+        // A rename made when the placeholder was shown as a speaker still applies.
+        assert_eq!(names(&segs, &[], &captions, &[("Relatore 1", "Bianchi Anna")]), vec!["Bianchi Anna", "Bianchi Anna"]);
+        // A native transcript with a placeholder does not hide the caption that has the name.
+        assert_eq!(names(&segs[..1], &[turn("Speaker 1", 0.0, 5.0)], &[turn("Rossi Mario", 0.0, 5.0)], &[]), vec!["Rossi Mario"]);
+    }
+
     fn names(segs: &[SegmentInfo], native: &[Turn], captions: &[Turn], renames: &[(&str, &str)]) -> Vec<String> {
         let renames: HashMap<String, String> = renames.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         assign_names(segs, native, captions, &HashMap::new(), &renames, "Manuguerra Vito")
@@ -142,6 +174,12 @@ mod tests {
         let got = assign_names(&segs, &[], &captions, &known, &renames, "Manuguerra Vito");
         assert_eq!(got, vec!["Rossi Maria", "Bianchi Anna"]);
         assert!(is_generic("Parlante B") && is_generic("Altri") && !is_generic("Rossi Mario"));
+        for placeholder in ["Relatore 1", "Speaker 12", "speaker 2", "Speaker", "Unknown", "Guest", "Ospite", " Relatore 3 "] {
+            assert!(is_generic(placeholder), "{placeholder}");
+        }
+        for person in ["Relatore Mario", "Speaker John Smith", "Guest Anna Verdi", "Altrimenti Ugo", "Ospite Luca"] {
+            assert!(!is_generic(person), "{person}");
+        }
     }
 
     #[test]
