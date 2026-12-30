@@ -684,7 +684,7 @@ mod tests {
         // where to open the meeting: the line the excerpt starts at; a summary has none
         assert_eq!(results[0].transcript_offset, Some(0));
         assert_eq!(serde_json::to_value(&results[0]).unwrap()["transcriptOffset"], 0);
-        sqlx::query("INSERT INTO summary_processes (meeting_id, status, result) VALUES ('b', 'completed', ?)")
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, updated_at, result) VALUES ('b', 'completed', '2026-10-22T08:00:00+00:00', ?)")
             .bind(json!({"markdown": "**Decisioni**\n\nSi passa al tracciato xml."}).to_string()).execute(&p).await.unwrap();
         search::sync_text(&p).await.unwrap();
         let results = crate::api::search_results(&p, "xml").await.unwrap();
