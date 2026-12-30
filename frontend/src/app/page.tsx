@@ -127,7 +127,7 @@ export default function Home() {
         toast.success(t('recoveredTitle'), {
           description: result.audioRecoveryStatus?.status === 'success'
             ? t('recoveredWithAudio')
-            : t('recoveredNoAudio'),
+            : t(result.audioRecoveryStatus?.status === 'failed' ? 'recoveredAudioFailed' : 'recoveredNoAudio'),
           action: result.meetingId ? {
             label: t('openMeeting'),
             onClick: () => {

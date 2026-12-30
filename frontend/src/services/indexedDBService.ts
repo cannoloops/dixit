@@ -13,6 +13,7 @@ export interface MeetingMetadata {
   transcriptCount: number;    // Number of transcript segments
   savedToSQLite: boolean;     // Flag: saved to backend DB
   folderPath?: string;        // Path to recording folder
+  recoveredMeetingId?: string; // Already in the DB, audio still to be merged
 }
 
 export interface StoredTranscript {
