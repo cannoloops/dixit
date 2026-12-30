@@ -266,6 +266,9 @@ pub async fn start_import<R: Runtime>(
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
     *LAST_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     // Wait for the engine: a final pass or a retranscription may be running.
+    if super::common::batch_job_running() {
+        emit_progress(&app, "queued", 0, super::common::queued_text());
+    }
     let Some(_job) = super::common::acquire_batch_job_unless(|| IMPORT_CANCELLED.load(Ordering::SeqCst)).await else {
         let _ = app.emit("import-error", ImportError { error: "Import cancelled".to_string() });
         return Err(anyhow!("Import cancelled"));
@@ -691,7 +694,7 @@ fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, mes
     let progress = ImportProgress {
         stage: stage.to_string(),
         progress_percentage: progress,
-        message: message.to_string(),
+        message: super::common::progress_text(message),
     };
     *LAST_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress.clone());
     let _ = app.emit("import-progress", progress);

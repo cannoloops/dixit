@@ -652,7 +652,7 @@ fn emit_progress<R: Runtime>(
             meeting_id: meeting_id.to_string(),
             stage: stage.to_string(),
             progress_percentage: progress,
-            message: message.to_string(),
+            message: super::common::progress_text(message),
         },
     );
 }
@@ -939,11 +939,7 @@ pub async fn start_retranscription_command<R: Runtime>(
                     meeting_id: meeting_id_clone.clone(),
                     stage: "queued".to_string(),
                     progress_percentage: 0,
-                    message: crate::i18n::tr(
-                        "In coda: un'altra trascrizione è in corso",
-                        "Queued: another transcription is running",
-                    )
-                    .to_string(),
+                    message: super::common::queued_text().to_string(),
                 },
             );
         }
