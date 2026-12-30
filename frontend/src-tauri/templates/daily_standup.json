@@ -19,14 +19,14 @@
     {
       "title": "Yesterday",
       "title_it": "Ieri",
-      "instruction": "Work each person reported as completed (short bullets)",
+      "instruction": "Work each person reported as completed (short bullets); nothing that was not said",
       "format": "list",
       "example_item_format": "| **Owner** | **Completed Work** |\n| --- | --- |"
     },
     {
       "title": "Today",
       "title_it": "Oggi",
-      "instruction": "Work each person plans for today (short bullets)",
+      "instruction": "Work each person said they plan for today (short bullets); nothing that was not said",
       "format": "list",
       "example_item_format": "| **Owner** | **Planned Work** |\n| --- | --- |"
     },
@@ -40,7 +40,7 @@
     {
       "title": "Notes",
       "title_it": "Note",
-      "instruction": "Announcements or quick notes, if any",
+      "instruction": "Announcements or quick notes that were made; 'Not discussed.' if none",
       "format": "paragraph"
     }
   ]

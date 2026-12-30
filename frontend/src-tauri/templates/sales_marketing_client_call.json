@@ -13,19 +13,19 @@
     {
       "title": "Attendees",
       "title_it": "Partecipanti",
-      "instruction": "Client and vendor attendees with roles",
+      "instruction": "Client and vendor attendees as they appear in the transcript; roles only if stated; generic labels such as 'Speaker A' are not names",
       "format": "list"
     },
     {
       "title": "Client Goals & Success Criteria",
       "title_it": "Obiettivi del cliente e criteri di successo",
-      "instruction": "What the client wants to achieve and how success will be measured",
+      "instruction": "What the client said they want to achieve and how success will be measured, only as stated",
       "format": "paragraph"
     },
     {
       "title": "Agreed Deliverables",
       "title_it": "Consegne concordate",
-      "instruction": "Deliverables, owners, and due dates",
+      "instruction": "Deliverables agreed in the call; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
     },
@@ -38,14 +38,14 @@
     {
       "title": "Risks & Concerns",
       "title_it": "Rischi e dubbi",
-      "instruction": "Client concerns, blockers, or escalation items",
+      "instruction": "Client concerns, blockers or escalation items that were raised; impact and owner only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
     },
     {
       "title": "Next Steps",
       "title_it": "Prossimi passi",
-      "instruction": "Actions, owners, and due dates",
+      "instruction": "Actions agreed; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
     }

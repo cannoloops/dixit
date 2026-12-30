@@ -26,29 +26,29 @@
     {
       "title": "Progress Summary",
       "title_it": "Avanzamento",
-      "instruction": "Short paragraph summarizing progress since last sync meeting",
+      "instruction": "Short paragraph on the progress reported in the call since the last sync",
       "format": "paragraph"
     },
     {
       "title": "Top Risks & Mitigations",
       "title_it": "Rischi principali e mitigazioni",
-      "instruction": "List top risks with impact level, mitigation plan, and owner",
+      "instruction": "Risks that were raised; impact, mitigation and owner only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |"
     },
     {
       "title": "Key Decisions",
       "title_it": "Decisioni",
-      "instruction": "Decisions explicitly agreed, with the rationale given and the [mm:ss] timestamp of the transcript line",
+      "instruction": "Decisions explicitly agreed, with the rationale given in the call; rationale only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Decision** | **Rationale** | **Timestamp** |\n| --- | --- | --- |"
+      "item_format": "| **Decision** | **Rationale** |\n| --- | --- |"
     },
     {
       "title": "Action Items",
       "title_it": "Azioni",
-      "instruction": "Tasks with owner, due date, priority and status; any field not stated in the call is 'Not stated'",
+      "instruction": "Tasks someone took on; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Owner** | **Task** | **Due Date** | **Priority** | **Status** |\n| --- | --- | --- | --- | --- |"
+      "item_format": "| **Owner** | **Task** | **Due Date** |\n| --- | --- | --- |"
     },
     {
       "title": "Related Documents",
