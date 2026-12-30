@@ -130,7 +130,7 @@ pub struct ModelDef {
     /// This is what's stored in database as model field when provider="builtin-ai"
     pub name: String,
 
-    /// Display name for UI (e.g., "Gemma 3 1B (Fast)")
+    /// Display name for UI (e.g., "Gemma 3 1B")
     pub display_name: String,
 
     /// GGUF filename on disk (e.g., "gemma-3-1b-it-q4_0.gguf")
@@ -174,7 +174,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 42,
             sampling: SamplingParams::gemma3_instruct(vec!["<turn|>".to_string()]),
-            description: "Default model, included in the app. Good Italian summaries. Requires ~7GB RAM.".to_string(),
+            description: "Modello predefinito, scaricato al primo avvio. Buoni riassunti in italiano. Usa circa 7 GB di RAM.".to_string(),
         },
         // Gemma 4 26B-A4B (MoE, 4B active): expert option, downloaded on demand
         ModelDef {
@@ -187,12 +187,12 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 30,
             sampling: SamplingParams::gemma3_instruct(vec!["<turn|>".to_string()]),
-            description: "Larger Gemma 4 mixture-of-experts model. Better summaries, needs ~20GB RAM and a 16GB download.".to_string(),
+            description: "Il migliore nel confronto di Dixit: decisioni e azioni più precise. Pesa 16 GB e usa circa 24 GB di RAM.".to_string(),
         },
         // Qwen 3.5 2B - Balanced tier
         ModelDef {
             name: "qwen3.5:2b".to_string(),
-            display_name: "Qwen 3.5 2B (Balanced)".to_string(),
+            display_name: "Qwen 3.5 2B".to_string(),
             gguf_file: "Qwen3.5-2B-Q4_K_M.gguf".to_string(),
             template: "qwen3.5_nonthinking".to_string(),
             download_url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf".to_string(),
@@ -200,12 +200,12 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 24,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
-            description: "Balanced Qwen 3.5 model for built-in summaries. Higher quality with modest local requirements.".to_string(),
+            description: "Piccolo e leggero. Non provato nel confronto di Dixit.".to_string(),
         },
         // Qwen 3.5 4B - High quality tier
         ModelDef {
             name: "qwen3.5:4b".to_string(),
-            display_name: "Qwen 3.5 4B (High Quality)".to_string(),
+            display_name: "Qwen 3.5 4B (sconsigliato)".to_string(),
             gguf_file: "Qwen3.5-4B-Q4_K_M.gguf".to_string(),
             template: "qwen3.5_nonthinking".to_string(),
             download_url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf".to_string(),
@@ -213,12 +213,12 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 32,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
-            description: "High-quality Qwen 3.5 model for built-in summaries. Best local Qwen option in the current lineup.".to_string(),
+            description: "Sconsigliato: nel confronto di Dixit inventa dati (durate, scadenze) e sbaglia l'italiano; è anche il più lento.".to_string(),
         },
         // Gemma 3 4B - Legacy alternative retained for users who prefer Gemma output.
         ModelDef {
             name: "gemma3:4b".to_string(),
-            display_name: "Gemma 3 4B (Balanced)".to_string(),
+            display_name: "Gemma 3 4B".to_string(),
             gguf_file: "gemma-3-4b-it-Q4_K_M.gguf".to_string(),
             template: "gemma3".to_string(),
             download_url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf".to_string(),
@@ -226,12 +226,12 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 35,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
-            description: "Balanced model. Great quality/speed trade-off. Requires ~3.5GB RAM.".to_string(),
+            description: "Generazione precedente. Usa circa 3,5 GB di RAM. Non provato nel confronto di Dixit.".to_string(),
         },
         // Gemma 3 1B - Visible legacy tier retained for already-shipped users.
         ModelDef {
             name: "gemma3:1b".to_string(),
-            display_name: "Gemma 3 1B (Fast)".to_string(),
+            display_name: "Gemma 3 1B".to_string(),
             gguf_file: "gemma-3-1b-it-Q8_0.gguf".to_string(),
             template: "gemma3".to_string(),
             download_url: "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q8_0.gguf".to_string(),
@@ -239,7 +239,7 @@ pub fn get_available_models() -> Vec<ModelDef> {
             context_size: 32768,
             layer_count: 26,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
-            description: "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.".to_string(),
+            description: "Il più piccolo: circa 1 GB di RAM. Riassunti sommari. Non provato nel confronto di Dixit.".to_string(),
         },
     ]
 }
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn qwen35_models_are_registered_with_expected_metadata() {
         let qwen_2b = get_model_by_name("qwen3.5:2b").expect("qwen 2b model should exist");
-        assert_eq!(qwen_2b.display_name, "Qwen 3.5 2B (Balanced)");
+        assert_eq!(qwen_2b.display_name, "Qwen 3.5 2B");
         assert_eq!(qwen_2b.gguf_file, "Qwen3.5-2B-Q4_K_M.gguf");
         assert_eq!(qwen_2b.template, "qwen3.5_nonthinking");
         assert_eq!(
@@ -399,7 +399,9 @@ mod tests {
         assert_eq!(qwen_2b.sampling, SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]));
 
         let qwen_4b = get_model_by_name("qwen3.5:4b").expect("qwen 4b model should exist");
-        assert_eq!(qwen_4b.display_name, "Qwen 3.5 4B (High Quality)");
+        assert_eq!(qwen_4b.display_name, "Qwen 3.5 4B (sconsigliato)");
+        // docs/confronto-modelli-riassunto.md: it makes up facts, the list must say so
+        assert!(qwen_4b.description.starts_with("Sconsigliato"));
         assert_eq!(qwen_4b.gguf_file, "Qwen3.5-4B-Q4_K_M.gguf");
         assert_eq!(qwen_4b.template, "qwen3.5_nonthinking");
         assert_eq!(
