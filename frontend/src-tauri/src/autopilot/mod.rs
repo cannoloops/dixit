@@ -399,9 +399,13 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         None => {}
     }
     let folder = rc::get_meeting_folder_path().await?.map(PathBuf::from);
-    *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
     log::info!("Cancelling recording, folder {:?}", folder);
-    CANCELLING.store(true, Ordering::SeqCst);
+    // Two «Annulla» can both get here before either stop has taken the recording: the one
+    // that loses leaves everything to the winner.
+    if CANCELLING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    *CANCELLED_FOLDER.lock().unwrap() = folder.clone();
     let stopped = rc::stop_recording(app.clone(), rc::RecordingArgs { save_path: String::new() }).await;
     CANCELLING.store(false, Ordering::SeqCst);
     if let Err(e) = stopped {
@@ -477,7 +481,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_second_annulla_during_the_stop_neither_lies_nor_frees_the_folder() {
+    fn annulla_during_a_stop_is_silent_only_when_that_stop_is_an_annulla() {
+        // The decision only: that the second «Annulla» leaves `CANCELLED_FOLDER` alone is in
+        // `cancel` itself (it returns before touching it) and has no test, it needs a recording.
         assert_eq!(during_a_stop(false, false), None, "no stop running: cancel as usual");
         assert_eq!(during_a_stop(true, true), Some(false), "the first «Annulla» is at work: silence");
         assert_eq!(during_a_stop(true, false), Some(true), "an ordinary stop is saving it: say so");
