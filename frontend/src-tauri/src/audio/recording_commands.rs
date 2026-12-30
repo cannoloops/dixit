@@ -1183,6 +1183,9 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         crate::i18n::tr("Poi si chiude da solo.", "It will quit on its own right after."),
     );
     let folder = get_meeting_folder_path().await.ok().flatten();
+    // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
+    // during a call): bring it forward, as the tray's Stop does.
+    crate::tray::focus_main_window(app);
     match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
         Ok(()) => {
             let _ = app.emit("recording-stop-complete", true);
