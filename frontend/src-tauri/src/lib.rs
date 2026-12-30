@@ -900,6 +900,8 @@ pub fn run() {
             teams::mic_muted,
             teams::teams_request_native_transcription,
             notes::recording_note_add,
+            notes::recording_note_update,
+            notes::recording_note_delete,
             notes::recording_notes_list,
             notes::meeting_notes_list,
             notes::meeting_note_update,

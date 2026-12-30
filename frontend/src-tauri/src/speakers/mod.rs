@@ -282,7 +282,17 @@ pub(crate) fn mark_post_call(folder: &Path) {
     }
 }
 
+/// The post-call work of `folder` was started and never finished.
+pub(crate) fn post_call_pending(folder: &Path) -> bool {
+    folder.join(POST_CALL_FILE).exists()
+}
+
 fn post_call_done(folder: &Path) {
+    // Audio still in pieces (the stop found the disk full): the marker stays, and the next
+    // start puts them together and runs the final pass that had no audio to read.
+    if crate::audio::incremental_saver::audio_in_pieces(folder) {
+        return;
+    }
     let _ = std::fs::remove_file(folder.join(POST_CALL_FILE));
 }
 
@@ -395,6 +405,9 @@ fn stopped_at(folder: &Path) -> chrono::DateTime<chrono::Utc> {
 
 async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
     let resumed_at = stopped_at(folder);
+    if !crate::audio::incremental_saver::merge_left_checkpoints(folder).await {
+        log::warn!("Audio of {} still in pieces: not merged this time either", folder.display());
+    }
     let mut final_ok = true;
     if needs_final_pass(app, folder).await {
         set_phase(folder, Phase::Transcribing);
@@ -535,6 +548,20 @@ mod tests {
         assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stop);
         std::fs::write(folder.path().join("metadata.json"), r#"{"status":"recording"}"#).unwrap();
         assert!(chrono::Utc::now() - stopped_at(folder.path()) < chrono::Duration::seconds(5), "unknown: now, as before");
+    }
+
+    #[test]
+    fn the_post_call_marker_stays_while_the_audio_is_in_pieces() {
+        let dir = tempfile::tempdir().unwrap();
+        mark_post_call(dir.path());
+        std::fs::create_dir_all(dir.path().join(".checkpoints")).unwrap();
+        std::fs::write(dir.path().join(".checkpoints/audio_chunk_000.mp4"), b"x").unwrap();
+        post_call_done(dir.path());
+        assert!(dir.path().join(POST_CALL_FILE).exists(), "resumed at the next start");
+        // Pieces beside the whole audio are leftovers: the work is done.
+        std::fs::write(dir.path().join("audio.mp4"), b"x").unwrap();
+        post_call_done(dir.path());
+        assert!(!dir.path().join(POST_CALL_FILE).exists());
     }
 
     #[test]

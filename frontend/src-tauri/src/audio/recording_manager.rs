@@ -507,6 +507,10 @@ impl RecordingManager {
     }
 
     /// Get active stream count
+    pub fn has_system_stream(&self) -> bool {
+        self.stream_manager.has_system_stream()
+    }
+
     pub fn active_stream_count(&self) -> usize {
         self.stream_manager.active_stream_count()
     }

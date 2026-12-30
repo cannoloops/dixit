@@ -270,8 +270,44 @@ fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &
     let _ = app.emit("recording-error", format!("{title}. {body}"));
 }
 
+/// The others in the call are not being recorded: the system audio was asked for and its stream
+/// did not start, or macOS denies it (the tap then opens and delivers silence).
+fn only_the_microphone(system_wanted: bool, system_stream: bool, system_permission: &str) -> bool {
+    system_wanted && (system_permission == "denied" || !system_stream)
+}
+
+/// Said once per recording, at its start, and the recording goes on: the window is usually
+/// hidden, and the call ended with a transcript of one voice only.
+fn warn_if_only_the_microphone<R: Runtime>(app: &AppHandle<R>, system_wanted: bool, system_stream: bool) {
+    #[cfg(target_os = "macos")]
+    let permission = super::permissions::system_audio_status();
+    #[cfg(not(target_os = "macos"))]
+    let permission = "authorized";
+    if only_the_microphone(system_wanted, system_stream, permission) {
+        warn!("Recording the microphone only (system audio: wanted {system_wanted}, stream {system_stream}, permission {permission})");
+        report_recording_problem(
+            app,
+            crate::i18n::tr("Dixit sta registrando solo il tuo microfono", "Dixit is recording your microphone only"),
+            crate::i18n::tr(
+                "L'audio degli altri non arriva: controlla «Registrazione schermo e audio di sistema» in Impostazioni di Sistema › Privacy e sicurezza.",
+                "The others' audio is not coming in: check \"Screen & System Audio Recording\" in System Settings › Privacy & Security.",
+            ),
+        );
+    }
+}
+
+/// The stop in progress (or just ended) was Dixit's own, after audio errors closed the capture.
+static STOPPED_BY_ERROR: AtomicBool = AtomicBool::new(false);
+
+/// Read once by the autopilot: such a stop is not the user saying "no more for this call".
+pub(crate) fn take_stopped_by_error() -> bool {
+    STOPPED_BY_ERROR.swap(false, Ordering::SeqCst)
+}
+
 /// Both start paths install the same callbacks on a new manager.
 fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
+    // Left set by a recording nobody's session was watching: it must not explain the next stop.
+    STOPPED_BY_ERROR.store(false, Ordering::SeqCst);
     // The errors themselves can end the capture (too many, or one that cannot be recovered):
     // the app would go on saying "recording" with nothing coming in. Stop and save for real, and
     // say so. Weak: the state owns this callback.
@@ -282,6 +318,7 @@ fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut Recordi
             return; // recoverable and still recording: the mic fallback reports its own outcome
         }
         error!("Capture ended by audio errors ({error:?}): stopping and saving the recording");
+        STOPPED_BY_ERROR.store(true, Ordering::SeqCst);
         report_recording_problem(
             &app_for_error,
             crate::i18n::tr("Registrazione interrotta da un errore audio", "Recording interrupted by an audio error"),
@@ -543,11 +580,13 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
+    let system_wanted = system_device.is_some();
     let started = manager.start_recording(microphone_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
     }
     let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
+    warn_if_only_the_microphone(&app, system_wanted, manager.has_system_stream());
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -691,11 +730,13 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Start recording with specified devices and auto_save setting
     AUDIO_SAVED.store(auto_save, Ordering::SeqCst);
+    let system_wanted = system_device.is_some();
     let started = manager.start_recording(mic_device, system_device, auto_save).await;
     if started.is_err() {
         discard_failed_start(manager.get_meeting_folder());
     }
     let transcription_receiver = started.map_err(|error| map_recording_start_error(&app, error))?;
+    warn_if_only_the_microphone(&app, system_wanted, manager.has_system_stream());
 
     // Take the device event receiver BEFORE storing manager globally.
     // A background task will process device events (hot-swap) without frontend polling.
@@ -863,7 +904,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
         // merged and the meeting saved before the exit gives up, and the final pass rewrites
         // the text from the audio at the next start anyway.
-        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), AUDIO_SAVED.load(Ordering::SeqCst))).await {
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), rewritten_by_final_pass())).await {
             Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
@@ -872,7 +913,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
                 // Continue anyway - the worker may have processed most chunks
             }
             None => {
-                if AUDIO_SAVED.load(Ordering::SeqCst) {
+                if rewritten_by_final_pass() {
                     warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on (the final pass rewrites the text from the saved audio)");
                 } else {
                     // Nothing can tell the user at the next start: without the audio there is
@@ -1230,15 +1271,21 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 /// The recording in progress saves its audio («Salva le registrazioni audio»).
 static AUDIO_SAVED: AtomicBool = AtomicBool::new(true);
 
-/// Quitting, the live text still in the queue can wait for the final pass at the next start,
-/// which needs the saved audio. Without it that text exists nowhere else: the queue gets all the
-/// time the exit allows.
-fn live_queue_limit(exiting: bool, audio_saved: bool) -> std::time::Duration {
-    std::time::Duration::from_secs(match (exiting, audio_saved) {
-        (false, _) => 600,
-        (true, true) => 60,
-        (true, false) => 110,
+/// How long a stop waits for the live queue. When the final pass will rewrite the text from
+/// the saved audio the queue is not worth more than a minute: quitting, and also in normal use,
+/// where a stop that waits ten minutes keeps the next call from being recorded. Without the
+/// final pass that text exists nowhere else: ten minutes, or all the time the exit allows.
+fn live_queue_limit(exiting: bool, rewritten_by_final_pass: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(match (rewritten_by_final_pass, exiting) {
+        (true, _) => 60,
+        (false, true) => 110,
+        (false, false) => 600,
     })
+}
+
+/// The recording being stopped saves its audio and has the final pass on.
+fn rewritten_by_final_pass() -> bool {
+    AUDIO_SAVED.load(Ordering::SeqCst) && crate::audio::transcription::engine::FINAL_PASS.load(Ordering::SeqCst)
 }
 
 /// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
@@ -1302,7 +1349,7 @@ pub fn is_recording_now() -> bool {
 /// frontend told to save the meeting) and waits, within limits, for the meeting's row. The
 /// post-call work (final pass, speakers, summary) resumes at the next launch.
 pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
-    use tokio::time::{sleep, timeout, Duration};
+    use tokio::time::{sleep, Duration};
     EXITING.store(true, Ordering::SeqCst);
     // Stopped a moment ago and already saved as a meeting: nothing to wait for, quit in silence.
     if !is_recording_now() {
@@ -1350,15 +1397,20 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
         return;
     }
-    let (Some(folder), Some(state)) = (folder_after_stop(folder), app.try_state::<crate::state::AppState>()) else { return };
-    let pool = state.db_manager.pool().clone();
-    if timeout(Duration::from_secs(45), crate::speakers::wait_for_meeting(&pool, std::path::Path::new(&folder)))
-        .await
-        .is_err()
-    {
+    let Some(state) = app.try_state::<crate::state::AppState>() else { return };
+    wait_for_row(state.db_manager.pool(), folder, Duration::from_secs(45)).await;
+}
+
+/// After the stop: waits, at most `limit`, for the frontend to save the meeting of the folder
+/// that stop ended with. True: the meeting is in the database (or there was none to wait for).
+async fn wait_for_row(pool: &sqlx::SqlitePool, read_before: Option<String>, limit: std::time::Duration) -> bool {
+    let Some(folder) = folder_after_stop(read_before) else { return true };
+    let saved = tokio::time::timeout(limit, crate::speakers::wait_for_meeting(pool, std::path::Path::new(&folder))).await.is_ok();
+    if !saved {
         warn!("Quitting before the meeting of {folder} was saved to the database");
     }
     *ROW_EXPECTED.lock().unwrap() = None;
+    saved
 }
 
 /// Check if recording is active
@@ -1707,6 +1759,22 @@ async fn do_mic_swap(device_name: &str, session: &Arc<super::RecordingState>) ->
     Ok(())
 }
 
+/// No samples from the microphone for this long: its stream is not running.
+const MIC_STALL: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The microphone is gone and Dixit could not get one back: said with a system notification,
+/// the window (where the toast of these events shows) is usually hidden during a call.
+fn notify_microphone_lost<R: Runtime>(app: &AppHandle<R>) {
+    crate::autopilot::notify(
+        app,
+        crate::i18n::tr("Dixit non sente più il tuo microfono", "Dixit can no longer hear your microphone"),
+        crate::i18n::tr(
+            "La registrazione continua senza la tua voce: ferma e riavvia la registrazione per riprenderla.",
+            "The recording goes on without your voice: stop and start it again to get it back.",
+        ),
+    );
+}
+
 /// Background processor for device monitor events during a recording session.
 ///
 /// The ONLY mid-recording mic switch that is allowed is the fallback from a
@@ -1754,10 +1822,29 @@ fn spawn_device_event_processor<R: Runtime>(
                     }
                 }
                 DeviceEvent::DeviceReconnected { ref device_name, ref device_type } => {
-                    // Per product decision: once we have fallen back to the
-                    // built-in mic we stay there for the rest of the meeting.
-                    // This is intentional — just log and do nothing.
-                    info!("[DEVICE_EVENTS] Device reconnected: '{}' ({:?}) — staying on current mic (fallback is sticky)", device_name, device_type);
+                    info!("[DEVICE_EVENTS] Device reconnected: '{}' ({:?})", device_name, device_type);
+                    // After a fallback Dixit stays on the mic it fell back to (product
+                    // decision). But a mic that went away for a moment, too short for the
+                    // fallback, comes back with its stream paused for good: silence until the
+                    // end of the call. Its stream is opened again, only if nothing is coming
+                    // from it: a microphone that works is never touched.
+                    if matches!(device_type, DeviceMonitorType::Microphone) {
+                        let (name, app, session) = (device_name.clone(), app.clone(), session.clone());
+                        tokio::spawn(async move {
+                            tokio::time::sleep(MIC_STALL).await; // a live stream delivers within this
+                            let still_ours = session.get_microphone_device().is_some_and(|d| d.name == name);
+                            if !session_live(&session) || !still_ours || !session.mic_stream_stalled(std::time::Instant::now(), MIC_STALL) {
+                                return;
+                            }
+                            warn!("[DEVICE_EVENTS] '{name}' is back but delivers nothing: opening its stream again");
+                            if let Err(e) = perform_mic_hot_swap_task(name.clone(), &session, app.clone()).await {
+                                error!("[DEVICE_EVENTS] Stream of '{name}' not reopened: {e}");
+                                if session_live(&session) {
+                                    notify_microphone_lost(&app);
+                                }
+                            }
+                        });
+                    }
                 }
                 DeviceEvent::DeviceListChanged => {
                     debug!("[DEVICE_EVENTS] Device list changed");
@@ -1857,6 +1944,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
             );
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                notify_microphone_lost(&app);
                 let _ = app.emit(
                     "mic-recovery-exhausted",
                     serde_json::json!({ "device_name": disconnected_name }),
@@ -1892,6 +1980,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                    notify_microphone_lost(&app);
                     let _ = app.emit(
                         "mic-recovery-exhausted",
                         serde_json::json!({ "device_name": disconnected_name }),
@@ -1910,6 +1999,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
                 );
                 let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
                 if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                    notify_microphone_lost(&app);
                     let _ = app.emit(
                         "mic-recovery-exhausted",
                         serde_json::json!({ "device_name": disconnected_name }),
@@ -1988,6 +2078,7 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
             }
             let n = MIC_FALLBACK_FAILED_ATTEMPTS.fetch_add(1, Ordering::SeqCst) + 1;
             if n == MAX_MIC_FALLBACK_ATTEMPTS {
+                notify_microphone_lost(&app);
                 let _ = app.emit(
                     "mic-recovery-exhausted",
                     serde_json::json!({ "device_name": disconnected_name }),
@@ -2074,6 +2165,10 @@ pub(crate) mod tests {
         assert!(live_queue_limit(true, true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
         // Without saved audio no final pass will redo that text: it gets the time the exit allows.
         assert!(live_queue_limit(true, false) > live_queue_limit(true, true));
+        // Not quitting: a minute when the final pass rewrites the text (the next call is waiting
+        // to be recorded), ten when the live text is all there is.
+        assert_eq!(live_queue_limit(false, true), Duration::from_secs(60));
+        assert_eq!(live_queue_limit(false, false), Duration::from_secs(600));
         assert!(live_queue_limit(true, false) + Duration::from_secs(60) < EXIT_STOP_LIMIT);
         // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
         let ended = Arc::new(AtomicBool::new(false));
@@ -2095,13 +2190,49 @@ pub(crate) mod tests {
             quit.store(true, Ordering::SeqCst);
         });
         let started = std::time::Instant::now();
-        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, true) };
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, false) };
         assert!(wait_for_live_queue(worker, limit).await.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(ended.load(Ordering::SeqCst), "the worker is stopped, not left running into the next recording");
         // A worker that finishes is simply awaited.
         assert!(matches!(wait_for_live_queue(tokio::spawn(async { 7 }), || Duration::from_secs(5)).await, Some(Ok(7))));
+    }
+
+    #[test]
+    fn a_recording_without_the_others_audio_is_said_so() {
+        assert!(only_the_microphone(true, true, "denied"), "the tap opens and delivers silence");
+        assert!(only_the_microphone(true, false, "authorized"), "the stream did not start");
+        assert!(!only_the_microphone(true, true, "authorized"));
+        assert!(!only_the_microphone(true, true, "not_determined"), "macOS asks by itself");
+        assert!(!only_the_microphone(false, false, "authorized"), "no system audio asked for");
+        assert!(!only_the_microphone(false, false, "denied"));
+    }
+
+    #[tokio::test]
+    async fn quitting_waits_until_the_meeting_of_this_stop_is_in_the_database() {
+        use std::time::{Duration, Instant};
+        let _flags = FLAGS.lock().await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE meetings (id TEXT PRIMARY KEY, folder_path TEXT)").execute(&pool).await.unwrap();
+        // The meeting before is already saved; the stop just ended names Call 2.
+        sqlx::query("INSERT INTO meetings VALUES ('m1', '/rec/Call 1')").execute(&pool).await.unwrap();
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 2".to_string(), Instant::now()));
+        let frontend = pool.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sqlx::query("INSERT INTO meetings VALUES ('m2', '/rec/Call 2')").execute(&frontend).await.unwrap();
+        });
+        let started = Instant::now();
+        assert!(wait_for_row(&pool, Some("/rec/Call 1".to_string()), Duration::from_secs(10)).await);
+        assert!(started.elapsed() >= Duration::from_millis(300), "not satisfied by the meeting before");
+        assert!(ROW_EXPECTED.lock().unwrap().is_none());
+
+        // A row that never comes: the quit goes on at the limit, and says it did not see it.
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/Call 3".to_string(), Instant::now()));
+        assert!(!wait_for_row(&pool, None, Duration::from_millis(200)).await);
+        // Nothing stopped: nothing to wait for.
+        assert!(wait_for_row(&pool, None, Duration::from_secs(10)).await);
     }
 
     #[test]

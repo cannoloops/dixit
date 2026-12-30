@@ -66,6 +66,8 @@ pub struct CallTracker {
     expecting_stop: bool,
     /// Automatic starts failed in a row for this call, and when the next one may be tried.
     failed_starts: u32,
+    /// Recordings of this call that ended on audio errors (`recording_lost`).
+    lost: u32,
     retry_at: Option<Instant>,
     /// The platform of the call being followed (the session's, then the suppressed one's) until
     /// that call is gone: only its mic and its window keep it alive. A Meet tab or a Zoom
@@ -80,7 +82,7 @@ const START_RETRY: Duration = Duration::from_secs(10);
 
 impl CallTracker {
     pub fn new(start_after: Duration, stop_after: Duration) -> Self {
-        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false, failed_starts: 0, retry_at: None, watching: None }
+        Self { start_after, stop_after, mic_since: None, last_seen: None, session: None, suppressed: false, was_recording: false, expecting_stop: false, failed_starts: 0, lost: 0, retry_at: None, watching: None }
     }
 
     pub fn is_auto_session(&self) -> bool {
@@ -102,6 +104,7 @@ impl CallTracker {
     pub fn new_call(&mut self) -> Option<Action> {
         self.suppressed = false;
         self.failed_starts = 0;
+        self.lost = 0;
         self.retry_at = None;
         self.watching = None;
         let stop = self.session.take().map(|_| Action::Stop);
@@ -122,6 +125,21 @@ impl CallTracker {
     pub fn manual_stop(&mut self) {
         self.session = None;
         self.suppressed = true;
+    }
+
+    /// The session's recording ended on its own (audio errors closed the capture), not by the
+    /// user: the call is still on, so it is started again after `START_RETRY`. Each restart is
+    /// a new meeting, so not for ever: `START_ATTEMPTS` losses in one call and it is left alone
+    /// (counted apart from the failed starts, which a recording that starts sets back to zero).
+    pub fn recording_lost(&mut self, now: Instant) {
+        self.expecting_stop = true; // this stop is not the user's "no" either
+        self.session = None;
+        self.lost += 1;
+        if self.lost >= START_ATTEMPTS {
+            self.suppressed = true;
+        } else {
+            self.retry_at = Some(now + START_RETRY);
+        }
     }
 
     /// «Annulla» between a failed start and its retry: the user said no, no more starts until
@@ -173,6 +191,9 @@ impl CallTracker {
         if recording || call_gone {
             self.failed_starts = 0;
             self.retry_at = None;
+        }
+        if call_gone {
+            self.lost = 0;
         }
         // A recording the user started by hand and then stopped during the call: same rule as a
         // manual stop of an auto-started one, no restart until this call ends.
@@ -259,6 +280,31 @@ mod tests {
         assert!(run(&mut tr, t0, 600, 650, &NOTHING, false).is_empty());
         assert_eq!(run(&mut tr, t0, 650, 656, &MIC_TEAMS, false), vec![(655, Action::Start(Platform::Teams))]);
         assert!(!tr.start_failed(at(655), true));
+    }
+
+    #[test]
+    fn a_recording_ended_by_audio_errors_starts_again_in_the_same_call() {
+        let (mut tr, t0) = (tracker(), Instant::now());
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert_eq!(run(&mut tr, t0, 0, 6, &MIC_TEAMS, false), vec![(5, Action::Start(Platform::Teams))]);
+        assert!(run(&mut tr, t0, 6, 300, &MIC_TEAMS, true).is_empty());
+        tr.recording_lost(at(300));
+        assert_eq!(run(&mut tr, t0, 301, 320, &MIC_TEAMS, false), vec![(310, Action::Start(Platform::Teams))]);
+        // Not for ever, even when every restart records for a while before failing again.
+        assert!(run(&mut tr, t0, 320, 400, &MIC_TEAMS, true).is_empty());
+        tr.recording_lost(at(400));
+        assert_eq!(run(&mut tr, t0, 401, 420, &MIC_TEAMS, false), vec![(410, Action::Start(Platform::Teams))]);
+        assert!(run(&mut tr, t0, 420, 500, &MIC_TEAMS, true).is_empty());
+        tr.recording_lost(at(500));
+        assert!(run(&mut tr, t0, 501, 900, &MIC_TEAMS, false).is_empty(), "three losses: this call is left alone");
+        // The next call starts as usual.
+        assert!(run(&mut tr, t0, 900, 950, &NOTHING, false).is_empty());
+        assert_eq!(run(&mut tr, t0, 950, 956, &MIC_TEAMS, false), vec![(955, Action::Start(Platform::Teams))]);
+        // A stop by the user still means no more starts in this call.
+        let (mut tr, t0) = (tracker(), Instant::now());
+        run(&mut tr, t0, 0, 6, &MIC_TEAMS, false);
+        tr.manual_stop();
+        assert!(run(&mut tr, t0, 6, 300, &MIC_TEAMS, false).is_empty());
     }
 
     #[test]

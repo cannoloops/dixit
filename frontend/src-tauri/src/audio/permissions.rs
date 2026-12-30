@@ -167,7 +167,7 @@ pub(crate) fn microphone_status() -> &'static str {
 /// preflight, as the open-source AudioCap sample does. 0 = granted, 1 = denied, else not asked yet.
 // ponytail: private SPI; if Apple drops it the row reads "not asked" and its button re-requests.
 #[cfg(target_os = "macos")]
-fn system_audio_status() -> &'static str {
+pub(crate) fn system_audio_status() -> &'static str {
     use std::ffi::{c_char, c_int, c_void};
     extern "C" {
         fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
