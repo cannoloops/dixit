@@ -358,9 +358,21 @@ async fn cancel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         return Err(e);
     }
     end_session();
+    // To the Trash, not deleted: «Annulla» is one click, at any minute of the call, with no
+    // confirmation. If the Trash refuses it the folder stays where it is.
     if let Some(folder) = folder {
-        if let Err(e) = std::fs::remove_dir_all(&folder) {
-            log::warn!("Could not delete cancelled meeting folder {}: {e}", folder.display());
+        if let Err(e) = crate::meeting_folder::move_to_trash(&folder) {
+            log::warn!("Cancelled meeting folder {} not moved to the Trash: {e}", folder.display());
+            let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            notify(
+                app,
+                crate::i18n::tr("Registrazione annullata, cartella non rimossa", "Recording cancelled, folder not removed"),
+                &if crate::i18n::it() {
+                    format!("«{name}» è rimasta in Documenti › Dixit.")
+                } else {
+                    format!("\"{name}\" is still in Documents › Dixit.")
+                },
+            );
         }
     }
     app.emit("recording-cancelled", ()).map_err(|e| e.to_string())?;
