@@ -262,12 +262,14 @@ pub async fn start_import<R: Runtime>(
 ) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
-    // Wait for the engine: a final pass or a retranscription may be running.
-    let _job = super::common::acquire_batch_job().await;
-
-    // Reset cancellation flag
+    // Reset cancellation flag, before the wait: a cancel given while queued must hold.
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
     *LAST_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Wait for the engine: a final pass or a retranscription may be running.
+    let Some(_job) = super::common::acquire_batch_job_unless(|| IMPORT_CANCELLED.load(Ordering::SeqCst)).await else {
+        let _ = app.emit("import-error", ImportError { error: "Import cancelled".to_string() });
+        return Err(anyhow!("Import cancelled"));
+    };
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
     let result = run_import(

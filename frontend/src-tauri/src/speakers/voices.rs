@@ -39,15 +39,19 @@ const MAX_MEETINGS_PER_NAME: usize = 20;
 pub struct Voices(BTreeMap<String, BTreeMap<String, Vec<f32>>>);
 
 impl Voices {
+    /// An unreadable file is set aside as `voices.json.corrupt` instead of being overwritten by
+    /// the next save: it holds the voices named in every meeting so far.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(path) else { return Self::default() };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            log::error!("{} is unreadable ({e}): kept aside as .corrupt, the voice memory restarts empty", path.display());
+            let _ = std::fs::rename(path, path.with_extension("json.corrupt"));
+            Self::default()
+        })
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string(self)?)?;
-        std::fs::rename(&tmp, path)?;
-        Ok(())
+        Ok(super::write_atomic(path, serde_json::to_string(self)?)?)
     }
 
     /// The known name of `voice`, when clearly one; never from `meeting`'s own contribution.
@@ -179,5 +183,12 @@ mod tests {
         m.save(&path).unwrap();
         assert_eq!(Voices::load(&path).0["Rossi Mario"].len(), MAX_MEETINGS_PER_NAME);
         assert!(Voices::load(&dir.path().join("missing.json")).0.is_empty());
+
+        // A damaged file is not lost to the next save.
+        std::fs::write(&path, r#"{"Rossi Mario": {"2026-01-0"#).unwrap();
+        assert!(Voices::load(&path).0.is_empty());
+        let aside = std::fs::read_to_string(path.with_extension("json.corrupt")).unwrap();
+        assert!(aside.starts_with(r#"{"Rossi Mario""#));
+        assert!(!dir.path().join("missing.json.corrupt").exists() && !dir.path().join("missing.corrupt").exists());
     }
 }
