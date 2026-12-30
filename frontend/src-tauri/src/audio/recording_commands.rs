@@ -1154,6 +1154,11 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         }),
     );
 
+    // The frontend saves the meeting's row a few seconds after this event: quitting waits for it.
+    if let Some(folder) = meeting_folder.as_ref().filter(|f| !crate::autopilot::is_cancelled(f)) {
+        *ROW_EXPECTED.lock().unwrap() = Some((folder.to_string_lossy().to_string(), std::time::Instant::now()));
+    }
+
     // Emit final stop event with folder_path and meeting_name for frontend to save
     app.emit(
         "recording-stopped",
@@ -1188,6 +1193,28 @@ async fn finished_within<F: std::future::Future<Output = ()>>(limit: std::time::
     tokio::time::timeout(limit, work).await.is_ok()
 }
 
+/// Folder of the recording just stopped and when: its row in the database is written by the
+/// frontend some seconds later (it waits for the last segments first).
+static ROW_EXPECTED: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+/// Past this the frontend is not going to save it (nothing was transcribed, the page was closed).
+const ROW_EXPECTED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The meeting stopped moments ago whose row may not be in the database yet.
+fn row_expected(now: std::time::Instant) -> Option<String> {
+    ROW_EXPECTED
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(_, stopped)| now.saturating_duration_since(*stopped) < ROW_EXPECTED_FOR)
+        .map(|(folder, _)| folder.clone())
+}
+
+/// Quitting now would lose something: a recording in progress, or one just stopped and not yet
+/// saved as a meeting.
+pub fn exit_would_lose_a_recording() -> bool {
+    is_recording_now() || row_expected(std::time::Instant::now()).is_some()
+}
+
 pub fn is_recording_now() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
 }
@@ -1202,11 +1229,15 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
         crate::i18n::tr("Dixit salva la registrazione", "Dixit is saving the recording"),
         crate::i18n::tr("Poi si chiude da solo.", "It will quit on its own right after."),
     );
-    let folder = get_meeting_folder_path().await.ok().flatten();
+    let folder = get_meeting_folder_path().await.ok().flatten().or_else(|| row_expected(std::time::Instant::now()));
     // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
     // during a call): bring it forward, as the tray's Stop does.
     crate::tray::focus_main_window(app);
     let stop = async {
+        // Already stopped, only its row is awaited: a second stop would restart the frontend's save.
+        if !is_recording_now() {
+            return;
+        }
         match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
             Ok(()) => {
                 let _ = app.emit("recording-stop-complete", true);
@@ -1230,6 +1261,7 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     {
         warn!("Quitting before the meeting of {folder} was saved to the database");
     }
+    *ROW_EXPECTED.lock().unwrap() = None;
 }
 
 /// Check if recording is active
@@ -1911,6 +1943,18 @@ mod tests {
     async fn quitting_does_not_wait_forever_for_the_stop() {
         assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
         assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
+    }
+
+    #[test]
+    fn quitting_right_after_a_stop_still_waits_for_the_meeting_to_be_saved() {
+        let stopped = std::time::Instant::now();
+        *ROW_EXPECTED.lock().unwrap() = Some(("/rec/2026-12-30 10.00 Call".to_string(), stopped));
+        let after = |secs| stopped + std::time::Duration::from_secs(secs);
+        assert_eq!(row_expected(after(3)).as_deref(), Some("/rec/2026-12-30 10.00 Call"));
+        assert!(should_hold_exit(Some(0), row_expected(after(3)).is_some(), false));
+        assert_eq!(row_expected(after(61)), None, "the frontend is not going to save it any more");
+        *ROW_EXPECTED.lock().unwrap() = None;
+        assert_eq!(row_expected(after(3)), None);
     }
 
     #[test]
