@@ -1215,6 +1215,16 @@ pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool
     recording && !save_attempted && code != Some(tauri::RESTART_EXIT_CODE)
 }
 
+/// How long quitting waits for the stop. A 3-hour meeting merges in seconds (ffmpeg copies the
+/// 30-second pieces, it does not re-encode) and the live transcription queue holds a few seconds
+/// of audio: 3 minutes is slack for a slow disk. Past it Dixit quits; the pieces stay in the
+/// meeting folder's `.checkpoints`.
+const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
+async fn finished_within<F: std::future::Future<Output = ()>>(limit: std::time::Duration, work: F) -> bool {
+    tokio::time::timeout(limit, work).await.is_ok()
+}
+
 pub fn is_recording_now() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
 }
@@ -1233,18 +1243,21 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
     // during a call): bring it forward, as the tray's Stop does.
     crate::tray::focus_main_window(app);
-    match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
-        Ok(()) => {
-            let _ = app.emit("recording-stop-complete", true);
+    let stop = async {
+        match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
+            Ok(()) => {
+                let _ = app.emit("recording-stop-complete", true);
+            }
+            // Another stop owns the tail: it tells the frontend itself.
+            Err(e) => warn!("Stop before exit: {e}"),
         }
-        // Another stop owns the tail: it tells the frontend itself.
-        Err(e) => warn!("Stop before exit: {e}"),
-    }
-    for _ in 0..600 {
-        if !is_recording_now() {
-            break;
+        while is_recording_now() {
+            sleep(Duration::from_millis(500)).await;
         }
-        sleep(Duration::from_millis(500)).await;
+    };
+    if !finished_within(EXIT_STOP_LIMIT, stop).await {
+        warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
+        return;
     }
     let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
     let pool = state.db_manager.pool().clone();
@@ -1903,6 +1916,12 @@ mod tests {
         assert_eq!(stuck, Err(STOP_TAIL_STUCK.to_string()));
         assert!(!IS_RECORDING.load(Ordering::SeqCst), "no longer recording");
         assert!(StoppingGuard::try_begin().is_some(), "and no stop left running");
+    }
+
+    #[tokio::test]
+    async fn quitting_does_not_wait_forever_for_the_stop() {
+        assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
+        assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
     }
 
 }
