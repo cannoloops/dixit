@@ -414,8 +414,9 @@ async fn find_hits(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting
     Ok((hits, warning))
 }
 
-/// Chunks read for the sidebar: every meeting with the words in it, in practice.
-const SIDEBAR_HITS: usize = 200;
+/// No cap on the chunks read for the sidebar: a meeting left out would vanish from the list
+/// without a sign («test» is in 2349 chunks of 266 meetings; reading them all takes 16 ms).
+const SIDEBAR_HITS: usize = 100_000;
 /// With fewer meetings than this the sidebar adds the ones that say it in other words…
 const SIDEBAR_FEW: usize = 5;
 /// …at most this many.
