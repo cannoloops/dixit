@@ -71,7 +71,13 @@ pub struct CaptionLog {
     turns: Vec<Turn>,
     /// Turns that were on screen in the previous snapshot (candidates for growth).
     open: Vec<usize>,
+    /// When the screen was last read with something on it.
+    last_read: f64,
 }
+
+/// A line that grew while nobody was reading for longer than this is a new turn: stretched,
+/// the old one would cover the whole gap and name everything said in it.
+const READING_GAP_SECS: f64 = 15.0;
 
 impl CaptionLog {
     /// `t`: seconds from recording start; `visible`: (speaker, text) lines currently on screen.
@@ -82,6 +88,7 @@ impl CaptionLog {
         if visible.is_empty() {
             return;
         }
+        let after_a_gap = t - std::mem::replace(&mut self.last_read, t) > READING_GAP_SECS;
         let mut still_open = Vec::new();
         for (name, text) in visible {
             let text = normalize(text);
@@ -92,6 +99,10 @@ impl CaptionLog {
                 !still_open.contains(&i) && self.turns[i].name == *name && continues(&self.turns[i].text, &text)
             });
             match matched {
+                Some(i) if after_a_gap && self.turns[i].text != text => {
+                    self.turns.push(Turn { name: name.clone(), text, start: (t - CAPTION_LAG_SECS).max(self.turns[i].end), end: t });
+                    still_open.push(self.turns.len() - 1);
+                }
                 Some(i) => {
                     // A line left on screen while others talk must not stretch the turn.
                     if self.turns[i].text != text {
@@ -134,6 +145,20 @@ mod tests {
         // Something new after the gap is a new turn, as before.
         log.ingest(61.0, &[screen[0].clone(), screen[1].clone(), line("Rossi Mario", "passiamo al secondo punto")]);
         assert_eq!(log.turns().len(), 3);
+
+        // A line that grew during the gap is not stretched over it.
+        let mut log = CaptionLog::default();
+        log.ingest(10.0, &[line("Rossi Mario", "ok")]);
+        log.ingest(11.0, &[]);
+        log.ingest(300.0, &[line("Rossi Mario", "ok allora partiamo")]);
+        let turns = log.turns();
+        assert_eq!(turns.len(), 2);
+        assert!(turns[0].end <= 10.0 && turns[1].start >= 290.0, "{turns:?}");
+        // A single missed reading does not split a turn.
+        log.ingest(301.0, &[]);
+        log.ingest(302.0, &[line("Rossi Mario", "ok allora partiamo dal primo punto")]);
+        assert_eq!(log.turns().len(), 2);
+        assert_eq!(log.turns()[1].end, 302.0);
     }
 
     #[test]
