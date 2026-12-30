@@ -125,7 +125,8 @@ const TranscriptLine = memo(function TranscriptLine({
                         <SpeakerName
                             name={segment.speaker}
                             roster={roster}
-                            className={cn('max-w-full', isCurrent && 'text-sm leading-7')}
+                            // In the narrow column a long name takes two lines instead of being cut.
+                            className={cn('max-w-full wrap-break-word @max-[32rem]:whitespace-normal', isCurrent && 'text-sm leading-7')}
                         />
                     )}
                 </div>
