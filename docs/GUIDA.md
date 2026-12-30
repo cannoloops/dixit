@@ -92,7 +92,7 @@ Per dare un nome a un «Parlante X», rinominalo nel pannello dei parlanti: nell
 
 ## Ritrovare e gestire le riunioni
 
-- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli e nel testo delle trascrizioni. Non cerca nelle note e nei riassunti.
+- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli, nelle trascrizioni, nelle note e nei riassunti, con le parole in qualsiasi ordine.
 - **Rinomina:** usa la matita sulla riga nella barra a sinistra, oppure clicca il titolo nella riunione. La cartella sul disco conserva il nome di prima.
 - **Eliminare:** prima di eliminare note, modelli o registrazioni da recuperare, Dixit chiede conferma.
 
