@@ -38,6 +38,7 @@ import { displayName } from '@/components/LanguageSelection';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import { Progress } from '../ui/progress';
 import { stageLabel } from '@/lib/batchStage';
+import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 import { t } from '@/i18n/recording';
 import { t as tApp } from '@/i18n/app';
 import { formatBytes } from '@/lib/utils';
@@ -305,7 +306,7 @@ export function ImportAudioDialog({
                     {status === 'validating' ? <Loader2 className="animate-spin" /> : <Upload />}
                     {status === 'validating' ? t('validating') : t('selectAudioFile')}
                   </Button>
-                  <p className="mt-2 text-xs text-muted-foreground">MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{getAudioFormatsDisplayList()}</p>
                 </div>
               )}
 
