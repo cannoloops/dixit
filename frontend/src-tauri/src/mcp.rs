@@ -197,8 +197,14 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
             Ok(json!({ "tools": tools }))
         }
         "tools/call" if req["params"]["name"] == "live_transcript" => {
-            let minutes = req["params"]["arguments"]["minutes"].as_f64().unwrap_or(5.0).clamp(0.5, 240.0);
-            Ok(json!({"content": [{"type": "text", "text": live_transcript(minutes).await}]}))
+            let minutes = match &req["params"]["arguments"]["minutes"] {
+                Value::Null => Ok(5.0),
+                v => v.as_f64().ok_or_else(|| format!("`minutes` must be a number, got {v}")),
+            };
+            match minutes {
+                Ok(minutes) => Ok(json!({"content": [{"type": "text", "text": live_transcript(minutes.clamp(0.5, 240.0)).await}]})),
+                Err(text) => Ok(json!({"content": [{"type": "text", "text": text}], "isError": true})),
+            }
         }
         "tools/call" if req["params"]["name"] == "transcribe_file" => Ok(match start_transcription(&req["params"]["arguments"]).await {
             Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
@@ -385,6 +391,9 @@ mod tests {
 
         let call = post(addr, "", r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"live_transcript","arguments":{}}}"#).await;
         assert!(call.contains("No call in progress"), "{call}");
+
+        let minutes = post(addr, "", r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"live_transcript","arguments":{"minutes":"dieci"}}}"#).await;
+        assert!(minutes.contains(r#""isError":true"#) && minutes.contains("`minutes` must be a number"), "{minutes}");
 
         let relative = post(addr, "", r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"transcribe_file","arguments":{"path":"call.mp4"}}}"#).await;
         assert!(relative.contains(r#""isError":true"#) && relative.contains("must be absolute"), "{relative}");
