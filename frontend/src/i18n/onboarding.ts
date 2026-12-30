@@ -20,7 +20,7 @@ export const t = makeT({
     // Setup overview
     overviewTitle: 'Prima configurazione',
     overviewDescription:
-      'Trascrizione e riassunti girano sul tuo Mac con due modelli di intelligenza artificiale già scaricati sul tuo Mac.',
+      'Trascrizione e riassunti girano sul tuo Mac, con modelli di intelligenza artificiale già scaricati.',
     transcriptionEngine: 'Motore di trascrizione',
     transcriptionPurpose: 'Trasforma le voci della call in testo.',
     summaryEngine: 'Motore di riassunto',
@@ -81,7 +81,7 @@ export const t = makeT({
     systemDenied:
       'Accesso negato. Attivalo in Impostazioni di Sistema > Privacy e sicurezza > Registrazione schermo e audio di sistema.',
     accessibilityName: 'Accessibilità',
-    accessibilityPurpose: 'Per riconoscere l’inizio di una call e leggere i nomi da Teams.',
+    accessibilityPurpose: 'Per riconoscere l’inizio di una call e leggere i nomi da Teams e Meet.',
     accessibilityDenied:
       'Non ancora concesso. Attivalo in Impostazioni di Sistema > Privacy e sicurezza > Accessibilità.',
     deniedDefault: 'Accesso negato. Attivalo in Impostazioni di Sistema, poi torna qui.',
@@ -94,7 +94,7 @@ export const t = makeT({
     legacyImportFailed: 'Riunioni precedenti non importate (il vecchio database è intatto)',
     modelsCheckFailed: 'Impossibile controllare i modelli installati',
     finishFailed: 'Impossibile completare la configurazione. Riprova.',
-    displayNameLabel: 'Il tuo nome (come appare in Teams, es. Rossi Mario)',
+    displayNameLabel: 'Il tuo nome (come appare in Teams o Meet, es. Rossi Mario)',
     displayNamePlaceholder: 'Cognome Nome',
     displayNameHint:
       'In Teams imposta la lingua parlata su italiano, così sottotitoli e trascrizione riportano bene i nomi.',
@@ -120,7 +120,7 @@ export const t = makeT({
     // Setup overview
     overviewTitle: 'First-time setup',
     overviewDescription:
-      'Transcription and summaries run on your Mac with two artificial intelligence models already downloaded to your Mac.',
+      'Transcription and summaries run on your Mac, with AI models that are already downloaded.',
     transcriptionEngine: 'Transcription engine',
     transcriptionPurpose: 'Turns the voices on the call into text.',
     summaryEngine: 'Summary engine',
@@ -180,7 +180,7 @@ export const t = makeT({
     systemDenied:
       'Access denied. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording.',
     accessibilityName: 'Accessibility',
-    accessibilityPurpose: 'To detect when a call starts and read names from Teams.',
+    accessibilityPurpose: 'To detect when a call starts and read names from Teams and Meet.',
     accessibilityDenied: 'Not granted yet. Turn it on in System Settings > Privacy & Security > Accessibility.',
     deniedDefault: 'Access denied. Turn it on in System Settings, then come back here.',
     grant: 'Grant',
@@ -192,7 +192,7 @@ export const t = makeT({
     legacyImportFailed: "Previous meetings weren't imported (the old database is untouched)",
     modelsCheckFailed: "Couldn't check the installed models",
     finishFailed: 'Could not finish setup. Try again.',
-    displayNameLabel: 'Your name (as it appears in Teams, e.g. Rossi Mario)',
+    displayNameLabel: 'Your name (as it appears in Teams or Meet, e.g. Rossi Mario)',
     displayNamePlaceholder: 'Last name First name',
     displayNameHint:
       'In Teams, set the spoken language to Italian so captions and transcription get names right.',

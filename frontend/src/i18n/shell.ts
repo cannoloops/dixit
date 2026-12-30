@@ -49,7 +49,7 @@ export const t = makeT({
       "Una cartella resta su disco: ancora in elaborazione, fuori dalla cartella delle registrazioni, usata da un'altra riunione o non spostabile nel Cestino.",
     foldersKept:
       "{count} cartelle restano su disco: ancora in elaborazione, fuori dalla cartella delle registrazioni, usate da un'altra riunione o non spostabili nel Cestino.",
-    selectedCount: '{count} selezionate',
+    selectedCount: 'Selezionate: {count}',
     deleteSelected: 'Elimina selezionate',
     clearSelection: 'Annulla selezione',
     summariesInProgress: 'Riassunti in corso',
@@ -137,7 +137,7 @@ export const t = makeT({
     systemAudioMissingToo: "Anche l'audio di sistema non è disponibile.",
     enableSystemAudio: "Per attivare l'audio di sistema su macOS:",
     systemAudioSteps:
-      "installa un dispositivo audio virtuale (ad esempio BlackHole 2ch)\nconcedi a Dixit il permesso di registrazione dello schermo\nconfigura l'instradamento audio in Configurazione MIDI Audio",
+      "concedi a Dixit il permesso di registrazione dello schermo",
 
     // Bluetooth playback
     bluetoothTitle: 'Riproduzione tramite Bluetooth',
@@ -260,7 +260,7 @@ export const t = makeT({
       'One folder stays on disk: still being processed, outside the recordings folder, used by another meeting, or not movable to the Trash.',
     foldersKept:
       '{count} folders stay on disk: still being processed, outside the recordings folder, used by another meeting, or not movable to the Trash.',
-    selectedCount: '{count} selected',
+    selectedCount: 'Selected: {count}',
     deleteSelected: 'Delete selected',
     clearSelection: 'Clear selection',
     summariesInProgress: 'Summaries in progress',
@@ -348,7 +348,7 @@ export const t = makeT({
     systemAudioMissingToo: 'System audio is not available either.',
     enableSystemAudio: 'To enable system audio on macOS:',
     systemAudioSteps:
-      'install a virtual audio device (for example BlackHole 2ch)\ngrant Dixit the Screen Recording permission\nset up audio routing in Audio MIDI Setup',
+      'grant Dixit the Screen Recording permission',
 
     // Bluetooth playback
     bluetoothTitle: 'Bluetooth playback detected',
