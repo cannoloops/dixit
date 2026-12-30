@@ -45,7 +45,6 @@ export function PermissionsSettings() {
       await invoke(command);
     } catch (error) {
       console.error(error);
-      toast.error(tPerm('openSettingsFailed'), { description: String(error) });
     } finally {
       setPending(null);
       refresh();

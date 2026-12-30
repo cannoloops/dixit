@@ -105,8 +105,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     // Without this, the picker only writes to disk (loaded into context once at
     // app mount), so a newly-chosen mic isn't honored until the next launch —
     // start keeps sending the stale launch-time device.
-    setSelectedDevices(devices);
-    await savePreferences(newPreferences);
+    if (await savePreferences(newPreferences)) setSelectedDevices(devices);
 
     // Track default device preference changes
     // Note: Individual device selection analytics are tracked in DeviceSelection component
@@ -169,12 +168,14 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       toast.success(t('devicesSaved'), {
         description: t('devicesSavedDesc', { mic: micDevice, system: systemDevice })
       });
+      return true;
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
       setPreferences(preferences);
       toast.error(t('devicesNotSaved'), {
         description: error instanceof Error ? error.message : String(error)
       });
+      return false;
     } finally {
       setSaving(false);
     }

@@ -170,7 +170,9 @@ export function ModelTierPrompt() {
     setOpen(false);
   };
   const accept = async () => {
-    if (await switchTo(state.recommended)) close();
+    if (!(await switchTo(state.recommended))) return;
+    if (!openRef.current) toast.success(t('tierSwitched', { tier: t(NAME[state.recommended]) }));
+    close();
   };
 
   return (
