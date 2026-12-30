@@ -1386,7 +1386,13 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     // Access the recording manager and resume it
     let manager_guard = RECORDING_MANAGER.lock().unwrap();
     if let Some(manager) = manager_guard.as_ref() {
+        // Where on the transcript the pause sits and how long it lasted: what runs on the clock
+        // (Teams' own transcript) needs it to stay with the words said after the pause.
+        let pause = (manager.get_meeting_folder(), manager.get_active_recording_duration(), manager.get_current_pause_duration());
         manager.resume_recording().map_err(|e| e.to_string())?;
+        if let (Some(folder), Some(at), Some(secs)) = pause {
+            crate::speakers::attribution::record_pause(&folder, at, secs);
+        }
 
         // Emit resume event to frontend
         app.emit(

@@ -164,6 +164,37 @@ pub fn estimate_offset(native: &[Turn], segs: &[(f64, &str)]) -> Option<f64> {
     Some(deltas[deltas.len() / 2])
 }
 
+/// The pauses of the recording in `folder`: where on the transcript each one sits and how many
+/// seconds it lasted, in order.
+pub const PAUSES_FILE: &str = "pauses.json";
+
+pub fn record_pause(folder: &Path, at: f64, secs: f64) {
+    let path = folder.join(PAUSES_FILE);
+    let mut pauses = read_pauses(folder);
+    pauses.push((at, secs));
+    if let Err(e) = serde_json::to_string(&pauses).map_err(anyhow::Error::from).and_then(|s| Ok(super::write_atomic(&path, s)?)) {
+        log::warn!("Pause not recorded in {}: {e:#}", path.display());
+    }
+}
+
+fn read_pauses(folder: &Path) -> Vec<(f64, f64)> {
+    std::fs::read_to_string(folder.join(PAUSES_FILE)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// `clock`: an instant counted on the clock from the recording's start, the pauses before
+/// `since` (where the clock started being read) already taken off. The same instant on the
+/// transcript, which skips every pause: what was said during a pause lands where it began.
+fn off_the_clock(clock: f64, since: f64, pauses: &[(f64, f64)]) -> f64 {
+    let mut skipped = 0.0;
+    for &(at, secs) in pauses.iter().filter(|(at, _)| *at >= since) {
+        if clock - skipped <= at {
+            break;
+        }
+        skipped += secs.min(clock - skipped - at);
+    }
+    clock - skipped
+}
+
 /// Native Teams turns on the recording timeline. Offset: the one Trascrivi recorded when it
 /// started the transcription, else estimated from the text; when it can't be aligned and captions
 /// exist, the native transcript is ignored (a wrong shift would rename the whole meeting).
@@ -180,7 +211,14 @@ fn native_turns(folder: &Path, segs: &[Segment], have_captions: bool) -> Vec<Tur
         return turns;
     }
     let texts: Vec<(f64, &str)> = segs.iter().map(|s| (s.start, s.text.as_str())).collect();
-    let offset = match crate::teams::native_offset(folder).or_else(|| estimate_offset(&turns, &texts)) {
+    // Teams' transcript runs on the clock, the recording stops at every pause: with the offset
+    // noted when Dixit started the transcription, the pauses after it are taken off too.
+    if let Some(offset) = crate::teams::native_offset(folder) {
+        let pauses = read_pauses(folder);
+        let at = |t: f64| off_the_clock(t + offset, offset, &pauses);
+        return turns.into_iter().map(|t| Turn { start: at(t.start), end: at(t.end), ..t }).collect();
+    }
+    let offset = match estimate_offset(&turns, &texts) {
         Some(offset) => offset,
         None if have_captions => {
             log::info!("Teams transcript not aligned to the recording; using live captions instead");
@@ -440,6 +478,25 @@ mod tests {
         sys[96000..128000].copy_from_slice(&tone(500.0, 2.0, 0.3));
         write_track(&dir.join(MIC_TRACK), &mic);
         write_track(&dir.join(SYS_TRACK), &sys);
+    }
+
+    #[test]
+    fn teams_own_transcript_stays_with_the_words_after_a_pause() {
+        // Transcription started at 60 s; the recording was paused at 300 s for 120 s and at
+        // 900 s for 30 s (positions on the transcript, which skips the pauses).
+        let pauses = [(20.0, 500.0), (300.0, 120.0), (900.0, 30.0)]; // the first is before the start
+        let at = |native: f64| off_the_clock(native + 60.0, 60.0, &pauses);
+        assert_eq!(at(100.0), 160.0, "before any pause: only the offset");
+        assert_eq!(at(240.0), 300.0);
+        assert_eq!(at(300.0), 300.0, "said during the pause: where the pause began");
+        assert_eq!(at(360.0 + 40.0), 340.0, "40 s after the resume");
+        assert_eq!(at(240.0 + 120.0 + 600.0 + 30.0 + 5.0), 905.0, "after both pauses");
+
+        let dir = tempfile::tempdir().unwrap();
+        record_pause(dir.path(), 300.0, 120.0);
+        record_pause(dir.path(), 900.0, 30.0);
+        assert_eq!(read_pauses(dir.path()), vec![(300.0, 120.0), (900.0, 30.0)]);
+        assert!(read_pauses(&dir.path().join("missing")).is_empty());
     }
 
     #[test]
