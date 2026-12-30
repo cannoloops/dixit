@@ -101,6 +101,68 @@ impl Drop for StoppingGuard {
 /// tray and the autopilot emit `recording-stop-complete` only after an `Ok`.
 const STOP_ALREADY_RUNNING: &str = "No recording in progress";
 
+/// Backstop for the whole stop tail. Its own steps add up to about 17 minutes (10 for the live
+/// transcription queue, 5 for the audio merge, the rest for capture and models): past this the
+/// tail is stuck, not slow.
+const STOP_TAIL_LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+/// For unloading a model, which normally takes an instant.
+const STOP_STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+const STOP_TAIL_STUCK: &str = "The recording could not be closed in time";
+
+/// Runs the stop tail as the only stop, within `limit`. One stop at a time also keeps a
+/// mic-disconnect fallback queued before Stop from retrying against the taken manager.
+/// `IS_RECORDING` stays true until the tail completes (the frontend polls it to keep the stop UI
+/// up); a tail that does not end is dropped and the flag cleared, so a new recording can start.
+async fn run_stop_tail<F>(limit: std::time::Duration, tail: F) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    let Some(_stopping_guard) = StoppingGuard::try_begin() else {
+        info!("Stop already in progress, ignoring this one");
+        return Err(STOP_ALREADY_RUNNING.to_string());
+    };
+    match tokio::time::timeout(limit, tail).await {
+        Ok(result) => result,
+        Err(_) => {
+            IS_RECORDING.store(false, Ordering::SeqCst);
+            Err(STOP_TAIL_STUCK.to_string())
+        }
+    }
+}
+
+/// False for a recording stopped or cancelled before its first checkpoint: no audio is missing.
+fn audio_was_expected(save_error: &str) -> bool {
+    !save_error.contains(super::incremental_saver::NO_CHECKPOINTS)
+}
+
+/// Saves every `transcript-update` of the recording just started, through the saver's sink: it
+/// keeps working during the stop, after the manager has left the global.
+fn listen_for_transcripts<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Listener;
+    let Some(sink) = RECORDING_MANAGER.lock().unwrap().as_ref().map(|m| m.transcript_sink()) else {
+        return;
+    };
+    let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
+        if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
+            sink.add(crate::audio::recording_saver::TranscriptSegment {
+                id: format!("seg_{}", update.sequence_id),
+                text: update.text,
+                audio_start_time: update.audio_start_time,
+                audio_end_time: update.audio_end_time,
+                duration: update.duration,
+                display_time: update.timestamp, // wall-clock timestamp for display
+                confidence: update.confidence,
+                sequence_id: update.sequence_id,
+                speaker: None,
+            });
+        }
+    });
+    // A listener left by a stop that never finished would write this recording into that folder.
+    if let Some(stale) = TRANSCRIPT_LISTENER_ID.lock().unwrap().replace(listener_id) {
+        app.unlisten(stale);
+    }
+}
+
 /// Shared start-path finalize. Both start commands MUST call this so a new
 /// start path can't silently ship with a per-session flag left unreset (e.g.
 /// the mic-recovery budget already exhausted).
@@ -481,39 +543,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
         *global_task = Some(task_handle);
     }
 
-    // CRITICAL: Listen for transcript-update events and save to recording manager
-    // This enables transcript history persistence for page reload sync
-    // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                    speaker: None,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    listen_for_transcripts(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -665,39 +695,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
         *global_task = Some(task_handle);
     }
 
-    // CRITICAL: Listen for transcript-update events and save to recording manager
-    // This enables transcript history persistence for page reload sync
-    // Store listener ID for cleanup during stop_recording to ensure microphone is released
-    {
-        use tauri::Listener;
-        let listener_id = app.listen("transcript-update", move |event: tauri::Event| {
-            // Parse the transcript update from the event payload
-            if let Ok(update) = serde_json::from_str::<TranscriptUpdate>(event.payload()) {
-                // Create structured transcript segment
-                let segment = crate::audio::recording_saver::TranscriptSegment {
-                    id: format!("seg_{}", update.sequence_id),
-                    text: update.text.clone(),
-                    audio_start_time: update.audio_start_time,
-                    audio_end_time: update.audio_end_time,
-                    duration: update.duration,
-                    display_time: update.timestamp.clone(), // Use wall-clock timestamp for display
-                    confidence: update.confidence,
-                    sequence_id: update.sequence_id,
-                    speaker: None,
-                };
-
-                // Save to recording manager
-                if let Ok(manager_guard) = RECORDING_MANAGER.lock() {
-                    if let Some(manager) = manager_guard.as_ref() {
-                        manager.add_transcript_segment(segment);
-                    }
-                }
-            }
-        });
-        let mut global_listener = TRANSCRIPT_LISTENER_ID.lock().unwrap();
-        *global_listener = Some(listener_id);
-        info!("✅ Transcript-update event listener registered for history persistence");
-    }
+    listen_for_transcripts(&app);
 
     // Emit success event
     app.emit("recording-started", serde_json::json!({
@@ -732,14 +730,24 @@ pub async fn stop_recording<R: Runtime>(
         return Ok(());
     }
 
-    // One stop at a time. Also keeps a mic-disconnect fallback queued before Stop from retrying
-    // against the taken manager. IS_RECORDING itself stays true until the tail completes — the
-    // frontend polls it to keep the stop UI up.
-    let Some(_stopping_guard) = StoppingGuard::try_begin() else {
-        info!("Stop already in progress, ignoring this one");
-        return Err(STOP_ALREADY_RUNNING.to_string());
-    };
+    let result = run_stop_tail(STOP_TAIL_LIMIT, stop_tail(app.clone())).await;
+    if result.as_ref().is_err_and(|e| e == STOP_TAIL_STUCK) {
+        error!("Stop tail given up after {:?}", STOP_TAIL_LIMIT);
+        report_recording_problem(
+            &app,
+            crate::i18n::tr("Chiusura della registrazione bloccata", "The recording could not be closed"),
+            crate::i18n::tr(
+                "L'audio registrato resta nella cartella della riunione. Puoi avviare una nuova registrazione.",
+                "The recorded audio is still in the meeting's folder. You can start a new recording.",
+            ),
+        );
+        crate::tray::update_tray_menu(&app);
+    }
+    result
+}
 
+/// The whole stop, with `IS_RECORDING_STOPPING` held by `run_stop_tail`.
+async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     // Emit shutdown progress to frontend
     let _ = app.emit(
         "recording-shutdown-progress",
@@ -776,17 +784,7 @@ pub async fn stop_recording<R: Runtime>(
         }
         Err(e) => {
             error!("❌ Failed to stop audio streams: {}", e);
-            return Err(format!("Failed to stop audio streams: {}", e)); // _stopping_guard clears on return
-        }
-    }
-
-    // Step 1.5: Clean up transcript listener to release microphone
-    // Unlisten transcript-update event to prevent lingering references
-    {
-        use tauri::Listener;
-        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
-            app.unlisten(listener_id);
-            info!("✅ Transcript-update listener removed");
+            return Err(format!("Failed to stop audio streams: {}", e)); // the stopping guard clears on return
         }
     }
 
@@ -856,6 +854,15 @@ pub async fn stop_recording<R: Runtime>(
         info!("ℹ️ No transcription task found to wait for");
     }
 
+    // Step 2.5: the queue is empty, no more segments: the listener goes before the final save.
+    {
+        use tauri::Listener;
+        if let Some(listener_id) = TRANSCRIPT_LISTENER_ID.lock().unwrap().take() {
+            app.unlisten(listener_id);
+            info!("✅ Transcript-update listener removed");
+        }
+    }
+
     // Step 3: Now safely unload Whisper model after ALL chunks are processed
     let _ = app.emit(
         "recording-shutdown-progress",
@@ -908,7 +915,7 @@ pub async fn stop_recording<R: Runtime>(
                     .unwrap_or_else(|| "unknown".to_string());
                 info!("Current Parakeet model before unload: '{}'", current_model);
 
-                if engine.unload_model().await {
+                if tokio::time::timeout(STOP_STEP_LIMIT, engine.unload_model()).await.unwrap_or(false) {
                     info!("✅ Parakeet model '{}' unloaded successfully", current_model);
                 } else {
                     warn!("⚠️ Failed to unload Parakeet model '{}'", current_model);
@@ -938,7 +945,7 @@ pub async fn stop_recording<R: Runtime>(
                     .unwrap_or_else(|| "unknown".to_string());
                 info!("Current Whisper model before unload: '{}'", current_model);
 
-                if engine.unload_model().await {
+                if tokio::time::timeout(STOP_STEP_LIMIT, engine.unload_model()).await.unwrap_or(false) {
                     info!("✅ Whisper model '{}' unloaded successfully", current_model);
                 } else {
                     warn!("⚠️ Failed to unload Whisper model '{}'", current_model);
@@ -1082,7 +1089,9 @@ pub async fn stop_recording<R: Runtime>(
                     "⚠️ Error during recording cleanup (transcripts preserved): {}",
                     e
                 );
-                // Don't fail shutdown - transcripts are already preserved - but say it.
+                // Don't fail shutdown - transcripts are already preserved - but say it, unless
+                // the recording was stopped or cancelled before its first piece of audio.
+                if audio_was_expected(&e.to_string()) {
                 let folder = meeting_folder
                     .as_ref()
                     .and_then(|f| f.file_name())
@@ -1098,6 +1107,7 @@ pub async fn stop_recording<R: Runtime>(
                     crate::i18n::tr("Audio della registrazione non salvato", "Recording audio not saved"),
                     &body,
                 );
+                }
             }
             Err(_) => {
                 warn!("⏱️ File I/O timeout (5 minutes) reached during save, continuing shutdown");
@@ -1114,7 +1124,7 @@ pub async fn stop_recording<R: Runtime>(
     // Set recording flag to false
     info!("🔍 Setting IS_RECORDING to false");
     IS_RECORDING.store(false, Ordering::SeqCst);
-    // IS_RECORDING_STOPPING is cleared by _stopping_guard on scope exit.
+    // IS_RECORDING_STOPPING is cleared by run_stop_tail's guard.
 
     // Step 4.5: Prepare metadata for frontend (NO database save)
     // NOTE: We do NOT save to database here. The frontend will save after all transcripts are displayed.
@@ -1168,6 +1178,16 @@ pub fn should_hold_exit(code: Option<i32>, recording: bool, save_attempted: bool
     recording && !save_attempted && code != Some(tauri::RESTART_EXIT_CODE)
 }
 
+/// How long quitting waits for the stop. A 3-hour meeting merges in seconds (ffmpeg copies the
+/// 30-second pieces, it does not re-encode) and the live transcription queue holds a few seconds
+/// of audio: 3 minutes is slack for a slow disk. Past it Dixit quits; the pieces stay in the
+/// meeting folder's `.checkpoints`.
+const EXIT_STOP_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
+async fn finished_within<F: std::future::Future<Output = ()>>(limit: std::time::Duration, work: F) -> bool {
+    tokio::time::timeout(limit, work).await.is_ok()
+}
+
 pub fn is_recording_now() -> bool {
     IS_RECORDING.load(Ordering::SeqCst)
 }
@@ -1186,18 +1206,21 @@ pub async fn stop_and_save_before_exit<R: Runtime>(app: &AppHandle<R>) {
     // The frontend writes the meeting's row, and macOS suspends a hidden window (the usual state
     // during a call): bring it forward, as the tray's Stop does.
     crate::tray::focus_main_window(app);
-    match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
-        Ok(()) => {
-            let _ = app.emit("recording-stop-complete", true);
+    let stop = async {
+        match stop_recording(app.clone(), RecordingArgs { save_path: String::new() }).await {
+            Ok(()) => {
+                let _ = app.emit("recording-stop-complete", true);
+            }
+            // Another stop owns the tail: it tells the frontend itself.
+            Err(e) => warn!("Stop before exit: {e}"),
         }
-        // Another stop owns the tail: it tells the frontend itself.
-        Err(e) => warn!("Stop before exit: {e}"),
-    }
-    for _ in 0..600 {
-        if !is_recording_now() {
-            break;
+        while is_recording_now() {
+            sleep(Duration::from_millis(500)).await;
         }
-        sleep(Duration::from_millis(500)).await;
+    };
+    if !finished_within(EXIT_STOP_LIMIT, stop).await {
+        warn!("Quitting with the recording's stop unfinished after {:?}", EXIT_STOP_LIMIT);
+        return;
     }
     let (Some(folder), Some(state)) = (folder, app.try_state::<crate::state::AppState>()) else { return };
     let pool = state.db_manager.pool().clone();
@@ -1812,22 +1835,61 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
 mod tests {
     use super::*;
 
+    /// The tests below move the global recording flags.
+    static FLAGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[test]
-    fn exit_waits_for_a_recording_once() {
-        assert!(should_hold_exit(None, true, false), "Cmd+Q while recording");
-        assert!(should_hold_exit(Some(0), true, false), "Quit from the menu while recording");
+    fn exit_is_held_once_for_a_recording() {
+        // Tray and app menu «Esci» both call `app.exit(0)`; closing the last window gives None.
+        assert!(should_hold_exit(Some(0), true, false), "Quit from a menu while recording");
+        assert!(should_hold_exit(None, true, false), "last window closed while recording");
         assert!(!should_hold_exit(Some(0), false, false), "nothing to save");
         assert!(!should_hold_exit(Some(0), true, true), "the save was tried: quit anyway");
         assert!(!should_hold_exit(Some(tauri::RESTART_EXIT_CODE), true, false), "restart cannot be held");
     }
 
-    #[test]
-    fn only_one_stop_owns_the_tail() {
-        let first = StoppingGuard::try_begin();
-        assert!(first.is_some());
-        assert!(StoppingGuard::try_begin().is_none(), "a concurrent stop is turned away");
+    #[tokio::test]
+    async fn a_second_stop_is_turned_away_while_the_first_runs() {
+        let _flags = FLAGS.lock().await;
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let started = std::sync::Arc::new(tokio::sync::Notify::new());
+        let (r, st) = (release.clone(), started.clone());
+        let first = tokio::spawn(run_stop_tail(std::time::Duration::from_secs(30), async move {
+            st.notify_one();
+            r.notified().await;
+            Ok(())
+        }));
+        started.notified().await;
+        let second = run_stop_tail(std::time::Duration::from_secs(30), async { Ok(()) }).await;
+        assert_eq!(second, Err(STOP_ALREADY_RUNNING.to_string()));
         assert!(!recording_live(), "the mic fallback stands down during the tail");
-        drop(first);
-        assert!(StoppingGuard::try_begin().is_some(), "the next recording can be stopped");
+        release.notify_one();
+        assert_eq!(first.await.unwrap(), Ok(()));
+        assert_eq!(run_stop_tail(std::time::Duration::from_secs(30), async { Ok(()) }).await, Ok(()));
+        assert!(recording_live(), "the tail itself clears the flag, at its end");
+        IS_RECORDING.store(false, Ordering::SeqCst);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_stop_tail_frees_the_next_recording() {
+        let _flags = FLAGS.lock().await;
+        IS_RECORDING.store(true, Ordering::SeqCst);
+        let stuck = run_stop_tail(std::time::Duration::from_millis(20), std::future::pending()).await;
+        assert_eq!(stuck, Err(STOP_TAIL_STUCK.to_string()));
+        assert!(!IS_RECORDING.load(Ordering::SeqCst), "no longer recording");
+        assert!(StoppingGuard::try_begin().is_some(), "and no stop left running");
+    }
+
+    #[tokio::test]
+    async fn quitting_does_not_wait_forever_for_the_stop() {
+        assert!(!finished_within(std::time::Duration::from_millis(20), std::future::pending()).await);
+        assert!(finished_within(std::time::Duration::from_secs(5), async {}).await);
+    }
+
+    #[test]
+    fn a_recording_without_audio_yet_is_not_reported_as_unsaved() {
+        assert!(!audio_was_expected("Failed to finalize audio: No audio checkpoints to merge - recording may have failed"));
+        assert!(audio_was_expected("Failed to finalize audio: FFmpeg concat failed: No space left on device"));
     }
 }

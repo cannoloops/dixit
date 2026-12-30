@@ -16,7 +16,7 @@ import { t } from '@/i18n/settings';
 
 type Tier = 'base' | 'medium' | 'high';
 interface TierInfo { tier: Tier; whisperModel: string; whisperBytes: number; downloadBytes: number }
-interface TiersState { recommended: Tier; current: Tier | null; tiers: TierInfo[] }
+interface TiersState { recommended: Tier; current: Tier | null; tiers: TierInfo[]; downloading: boolean }
 
 // ponytail: per-Mac flag in localStorage, like the news; if it gets wiped the prompt shows once more.
 const PROMPTED_KEY = 'dixit-model-tier-prompted';
@@ -51,6 +51,13 @@ function useTiers(onFailure?: (error: string) => void) {
       unlisten.then((fn) => fn());
     };
   }, [reload]);
+
+  // A download started before this view was opened has no event for its end: ask until it is over.
+  useEffect(() => {
+    if (!state?.downloading || busy) return;
+    const id = setTimeout(reload, 2000);
+    return () => clearTimeout(id);
+  }, [state, busy, reload]);
 
   const switchTo = async (tier: Tier) => {
     setBusy(tier);
@@ -89,6 +96,17 @@ function SwitchProgress({ progress }: { progress: { downloadedBytes: number; tot
 /** Settings › Trascrizione: Base, Medium, High, with the one recommended for this Mac. */
 export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: string) => void }) {
   const { state, busy, progress, error, loadFailed, reload, switchTo } = useTiers();
+  const wasDownloading = useRef(false);
+  useEffect(() => {
+    if (!state) return;
+    if (wasDownloading.current && !state.downloading) {
+      const info = state.tiers.find((i) => i.tier === state.current);
+      if (info) onChange?.(info.whisperModel);
+    }
+    wasDownloading.current = state.downloading;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
   if (loadFailed && !state) {
     return (
       <div className="flex items-center gap-3" role="alert">
@@ -98,6 +116,7 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
     );
   }
   if (!state) return null;
+  const running = busy !== null || state.downloading;
 
   return (
     <div className="space-y-3">
@@ -121,7 +140,7 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
               {current ? (
                 <span className="text-xs font-medium">{t('tierInUse')}</span>
               ) : (
-                <Button size="sm" variant="outline" disabled={busy !== null} onClick={async () => (await switchTo(info.tier)) && onChange?.(info.whisperModel)}>
+                <Button size="sm" variant="outline" disabled={running} onClick={async () => (await switchTo(info.tier)) && onChange?.(info.whisperModel)}>
                   {busy === info.tier && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
                   {t('tierUse')}
                 </Button>
@@ -131,7 +150,7 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
         })}
       </SettingsSection>
       {state.current === null && <p className="text-xs text-muted-foreground">{t('tierCustom')}</p>}
-      {busy && <SwitchProgress progress={progress} />}
+      {running && <SwitchProgress progress={progress} />}
       {error && <p className="text-sm text-error" role="alert">{t('tierError')} <span className="text-xs text-muted-foreground">{error}</span></p>}
     </div>
   );
@@ -195,7 +214,6 @@ export function ModelTierPrompt() {
         {busy && <SwitchProgress progress={progress} />}
         {error && <p className="text-sm text-error" role="alert">{t('tierError')} <span className="text-xs text-muted-foreground">{error}</span></p>}
         <DialogFooter>
-          {/* ponytail: the download state lives in this page; Rust does not expose it yet. */}
           <Button variant="ghost" onClick={busy ? () => setOpen(false) : close}>
             {busy ? t('tierBackground') : t('tierKeep', { tier: t(NAME[state.current]) })}
           </Button>

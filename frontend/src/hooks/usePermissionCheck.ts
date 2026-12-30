@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { audioAccess, readPermissions } from '@/lib/permissions';
 
 export interface PermissionStatus {
   hasMicrophone: boolean;
@@ -16,37 +17,17 @@ export function usePermissionCheck() {
     error: null,
   });
 
-  const checkPermissions = async () => {
-    setStatus(prev => ({ ...prev, isChecking: true, error: null }));
+  const checkPermissions = async (quiet = false) => {
+    if (!quiet) setStatus(prev => ({ ...prev, isChecking: true, error: null }));
 
     try {
-      // Get audio devices to check for microphone and system audio availability
-      const devices = await invoke<Array<{ name: string; device_type: 'Input' | 'Output' }>>('get_audio_devices');
-
-      // Check for microphone devices (Input)
-      const inputDevices = devices.filter(d => d.device_type === 'Input');
-      const hasMicrophone = inputDevices.length > 0;
-
-      // Check for system audio devices (Output)
-      // On macOS, we need ScreenCaptureKit devices for system audio
-      const outputDevices = devices.filter(d => d.device_type === 'Output');
-      const hasSystemAudio = outputDevices.length > 0;
-
-      console.log('Permission check:', {
-        hasMicrophone,
-        hasSystemAudio,
-        inputDevices: inputDevices.length,
-        outputDevices: outputDevices.length
-      });
-
-      setStatus({
-        hasMicrophone,
-        hasSystemAudio,
-        isChecking: false,
-        error: null,
-      });
-
-      return { hasMicrophone, hasSystemAudio };
+      const [devices, permissions] = await Promise.all([
+        invoke<Array<{ name: string; device_type: 'Input' | 'Output' }>>('get_audio_devices'),
+        readPermissions(),
+      ]);
+      const access = audioAccess(devices, permissions);
+      setStatus({ ...access, isChecking: false, error: null });
+      return access;
     } catch (error) {
       console.error('Failed to check audio permissions:', error);
       setStatus({
@@ -73,9 +54,12 @@ export function usePermissionCheck() {
     }
   };
 
-  // Check permissions on mount
+  // On mount, and every time the user comes back (from System Settings, typically).
   useEffect(() => {
     checkPermissions();
+    const recheck = () => checkPermissions(true);
+    window.addEventListener('focus', recheck);
+    return () => window.removeEventListener('focus', recheck);
   }, []);
 
   return {

@@ -247,8 +247,9 @@ impl ContinuousVadProcessor {
     fn process_chunk(&mut self, chunk: &[f32]) -> Result<()> {
         // Track accumulated speech buffer size to detect memory issues
         let current_speech_size = self.current_speech.len();
-        if current_speech_size > 1_000_000 {
-            // More than ~62 seconds of accumulated speech at 16kHz
+        // One line per ~62 seconds (a million samples at 16 kHz) of speech without a pause, not
+        // one per chunk: someone talking for minutes filled the log with these (99% of 64 MB).
+        if large_speech_step(current_speech_size, chunk.len()) {
             warn!("VAD: Accumulated speech buffer is large: {} samples ({:.1}s) - possible memory issue",
                   current_speech_size, current_speech_size as f64 / 16000.0);
         }
@@ -451,9 +452,23 @@ where
     Ok(all_segments)
 }
 
+/// True on the chunk that takes the open speech buffer past another million samples.
+fn large_speech_step(buffered: usize, chunk: usize) -> bool {
+    const STEP: usize = 1_000_000;
+    buffered / STEP > buffered.saturating_sub(chunk) / STEP
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_minutes_without_a_pause_log_two_lines_not_six_thousand() {
+        let chunk = 480; // 30 ms at 16 kHz
+        let chunks = 3 * 60 * 16_000 / chunk;
+        let lines = (1..=chunks).filter(|n| large_speech_step(n * chunk, chunk)).count();
+        assert_eq!(lines, 2);
+    }
 
     /// Generate synthetic speech-like audio with alternating speech/silence
     fn generate_test_audio_with_speech(duration_seconds: f32, sample_rate: u32) -> Vec<f32> {

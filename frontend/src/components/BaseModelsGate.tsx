@@ -31,6 +31,9 @@ function remaining(seconds: number): string {
   return t('modelsHours', { h: String(Math.floor(min / 60)), m: String(min % 60) });
 }
 
+// Set when the user starts the download: the next launch resumes it without asking again.
+const STARTED_KEY = 'dixit-models-download-started';
+
 /** Dixit: the models are not in the .app. Until they are on disk, ask to download them, then show progress instead of the app. */
 export function BaseModelsGate({ children }: { children: React.ReactNode }) {
   const [missing, setMissing] = useState<number | null>(null);
@@ -43,13 +46,16 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
   const samples = useRef<{ at: number; bytes: number }[]>([]);
 
   const download = useCallback(async () => {
+    try { localStorage.setItem(STARTED_KEY, '1'); } catch {}
     setStarted(true);
     setError(null);
     samples.current = [];
     setRate(null);
     try {
       await invoke('base_models_download');
-      setMissing(await invoke<number>('base_models_missing_bytes'));
+      const left = await invoke<number>('base_models_missing_bytes');
+      if (left === 0) try { localStorage.removeItem(STARTED_KEY); } catch {}
+      setMissing(left);
     } catch (e) {
       if (!String(e).includes('already in progress')) setError(String(e));
     }
@@ -70,7 +76,13 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
       }
     });
     invoke<number>('base_models_missing_bytes')
-      .then(setMissing)
+      .then((bytes) => {
+        setMissing(bytes);
+        try {
+          if (bytes === 0) localStorage.removeItem(STARTED_KEY);
+          else if (localStorage.getItem(STARTED_KEY)) void download();
+        } catch {}
+      })
       .catch((e) => {
         // Never lock the app out on an unexpected failure, but say that models may be missing.
         console.error('Failed to check the models:', e);

@@ -31,6 +31,7 @@ import { toast } from 'sonner';
 import { t } from '@/i18n/models';
 import { DownloadBar, ModelList, ModelListLoading, ModelRow } from '@/components/ModelRow';
 import { userError } from '@/lib/userError';
+import { useDraft } from '@/hooks/useDraft';
 
 export interface ModelConfig {
   provider: 'ollama' | 'groq' | 'claude' | 'openai' | 'openrouter' | 'builtin-ai' | 'custom-openai';
@@ -105,7 +106,6 @@ const GROQ_FALLBACK_MODELS = [
 
 interface ModelSettingsModalProps {
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSave: (config: ModelConfig) => void;
   skipInitialFetch?: boolean; // Optional: skip fetching config from backend if parent manages it
   layout?: 'inline' | 'dialog';
@@ -113,15 +113,14 @@ interface ModelSettingsModalProps {
 
 export function ModelSettingsModal({
   modelConfig: propsModelConfig,
-  setModelConfig: propsSetModelConfig,
   onSave,
   skipInitialFetch = false,
   layout = 'inline',
 }: ModelSettingsModalProps) {
   // Use ConfigContext if available, fallback to props for backward compatibility
   const configContext = useConfig();
-  const modelConfig = configContext?.modelConfig || propsModelConfig;
-  const setModelConfig = configContext?.setModelConfig || propsSetModelConfig;
+  // Draft only: the shared config changes after "Save" (`model-config-updated`), never while browsing.
+  const [modelConfig, setModelConfig] = useDraft<ModelConfig>(configContext?.modelConfig || propsModelConfig);
   const providerApiKeys = configContext?.providerApiKeys;
   const updateProviderApiKey = configContext?.updateProviderApiKey;
 
@@ -505,6 +504,11 @@ export function ModelSettingsModal({
     }
   };
 
+  // Also when the form opens with OpenRouter already configured, not only when it is picked.
+  useEffect(() => {
+    if (modelConfig.provider === 'openrouter') loadOpenRouterModels();
+  }, [modelConfig.provider]);
+
   const loadBuiltinAiModels = async () => {
     if (builtinAiModels.length > 0) return; // Already loaded
 
@@ -841,11 +845,6 @@ export function ModelSettingsModal({
                 });
                 // API key is now synced automatically via useEffect watching providerApiKeys
 
-                // Load OpenRouter models only when OpenRouter is selected
-                if (provider === 'openrouter') {
-                  loadOpenRouterModels();
-                }
-
                 // Load Built-in AI models when selected
                 if (provider === 'builtin-ai') {
                   loadBuiltinAiModels();
@@ -941,6 +940,14 @@ export function ModelSettingsModal({
             )}
           </div>
         </div>
+
+        {modelConfig.provider === 'openrouter' && openRouterError && (
+          <div role="alert" className="space-y-1">
+            <p className="text-sm text-error">{t('loadOpenRouterFailed')}</p>
+            <p className="break-words text-xs text-muted-foreground">{openRouterError}</p>
+            <Button type="button" variant="outline" size="sm" onClick={loadOpenRouterModels}>{t('retry')}</Button>
+          </div>
+        )}
 
         {/* Custom OpenAI Configuration Section */}
         {modelConfig.provider === 'custom-openai' && (
@@ -1231,6 +1238,11 @@ export function ModelSettingsModal({
                       {t('downloadOllama')}
                     </Button>
                     <p className="text-xs text-muted-foreground">{t('ollamaAfterInstall')}</p>
+                  </div>
+                ) : error && endpointValidationState !== 'invalid' ? (
+                  <div role="alert" className="space-y-1">
+                    <p className="text-sm text-error">{t('loadOllamaFailed')}</p>
+                    <p className="break-words text-xs text-muted-foreground">{error}</p>
                   </div>
                 ) : (
                   /* Show model download option when Ollama is installed but no models */

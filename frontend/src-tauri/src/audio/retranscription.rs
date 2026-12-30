@@ -22,6 +22,35 @@ static RETRANSCRIPTION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 /// Global flag to signal cancellation
 static RETRANSCRIPTION_CANCELLED: AtomicBool = AtomicBool::new(false);
 
+/// Manual retranscriptions waiting for the engine, each with its own cancel: the global flag
+/// above belongs to the job that is running, which may be another meeting's final pass.
+static WAITING: std::sync::Mutex<Vec<Arc<AtomicBool>>> = std::sync::Mutex::new(Vec::new());
+
+/// «Annulla» of the dialog: the manual retranscription still in the queue if there is one (the
+/// last asked), otherwise the one running. False with neither.
+fn cancel_waiting_or_running() -> bool {
+    let waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(job) = waiting.iter().rev().find(|job| !job.load(Ordering::SeqCst)) {
+        job.store(true, Ordering::SeqCst);
+        true
+    } else if is_retranscription_in_progress() {
+        cancel_retranscription();
+        true
+    } else {
+        false
+    }
+}
+
+/// The engine's turn for a manual retranscription; None if it was cancelled while it waited.
+async fn wait_turn_cancellable() -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).push(cancel.clone());
+    let job = super::common::acquire_batch_job_unless(|| cancel.load(Ordering::SeqCst)).await;
+    // Cancels are set under this lock: one that came with the turn is still seen below.
+    WAITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| !Arc::ptr_eq(w, &cancel));
+    job.filter(|_| !cancel.load(Ordering::SeqCst))
+}
+
 /// Dixit: meeting and percentage of the retranscription running now (one at a time), for the list
 /// of summaries on their way.
 static CURRENT_PROGRESS: std::sync::Mutex<Option<(String, u32)>> = std::sync::Mutex::new(None);
@@ -112,14 +141,27 @@ pub async fn start_retranscription<R: Runtime>(
     provider: Option<String>,
 ) -> Result<RetranscriptionResult> {
     // Wait for the engine: the final pass of the previous call or an import may be running.
-    let _job = super::common::acquire_batch_job().await;
+    let job = super::common::acquire_batch_job().await;
+    retranscribe_in_turn(job, app, meeting_id, meeting_folder_path, language, model, provider).await
+}
+
+/// The retranscription itself, by whoever holds the engine's turn.
+async fn retranscribe_in_turn<R: Runtime>(
+    _job: tokio::sync::OwnedMutexGuard<()>,
+    app: AppHandle<R>,
+    meeting_id: String,
+    meeting_folder_path: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+) -> Result<RetranscriptionResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
     let _in_use = crate::meeting_folder::InUse::start(std::path::Path::new(&meeting_folder_path));
     // Notes and renames don't start a speaker attribution on the transcript being replaced.
     let _busy = crate::speakers::Busy::start(std::path::Path::new(&meeting_folder_path));
 
-    // Reset cancellation flag
+    // Reset cancellation flag: with the turn held, no other job's cancel is wiped.
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
@@ -492,6 +534,32 @@ async fn run_retranscription<R: Runtime>(
 
     // Wrap delete+insert+update in a transaction to prevent data loss
     let pool = app_state.db_manager.pool();
+
+    // Find audio filename for metadata
+    let audio_filename = audio_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("audio.mp4")
+        .to_string();
+
+    let live_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+        .bind(&meeting_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    if keeps_live_transcript(segments.len(), live_count) {
+        warn!(
+            "Final pass of {} heard nothing where the live transcript has {} segments: the live one stays",
+            meeting_id, live_count
+        );
+        // Stamped as done all the same: left unstamped it would run again at every launch.
+        if let Err(e) = write_retranscription_metadata(&folder_path, &meeting_id, duration_seconds, &audio_filename) {
+            warn!("Failed to update metadata.json: {}", e);
+        }
+        emit_progress(&app, &meeting_id, "complete", 100, "Retranscription complete");
+        return Ok(RetranscriptionResult { meeting_id, segments_count: 0, duration_seconds, language });
+    }
+
     let mut conn = pool.acquire().await.map_err(|e| anyhow!("DB error: {}", e))?;
     let mut tx = sqlx::Connection::begin(&mut *conn)
         .await
@@ -532,16 +600,9 @@ async fn run_retranscription<R: Runtime>(
     // Write updated transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, &meeting_id, "saving", 90, "Writing transcript files...");
 
-    if let Err(e) = write_transcripts_json(&folder_path, &segments) {
-        warn!("Failed to write transcripts.json: {}", e);
-    }
-
-    // Find audio filename for metadata
-    let audio_filename = audio_path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("audio.mp4")
-        .to_string();
+    // Not stamped as done if the folder still has the live transcript: speakers and summary read
+    // it from there, and the next launch runs the final pass again.
+    write_transcripts_json(&folder_path, &segments).map_err(|e| anyhow!("Failed to write transcripts.json: {}", e))?;
 
     if let Err(e) = write_retranscription_metadata(
         &folder_path,
@@ -560,6 +621,12 @@ async fn run_retranscription<R: Runtime>(
         duration_seconds,
         language,
     })
+}
+
+/// A final pass with no text at all does not replace a live transcript that has some: the audio
+/// could not be read, or the model heard nothing, and the live text is all there is.
+fn keeps_live_transcript(final_segments: usize, live_segments: i64) -> bool {
+    final_segments == 0 && live_segments > 0
 }
 
 /// Emit progress event
@@ -850,27 +917,40 @@ pub async fn start_retranscription_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
-
-    // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
-    if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
-        return Err("Retranscription already in progress".to_string());
-    }
-
     // Clone values for the spawned task
     let meeting_id_clone = meeting_id.clone();
 
-    // Spawn the retranscription in a background task
+    // Spawn the retranscription in a background task. It waits its turn behind a final pass or
+    // an import instead of failing, and «Annulla» reaches it there too.
     tauri::async_runtime::spawn(async move {
         let folder = std::path::PathBuf::from(&meeting_folder_path);
-        let result = start_retranscription(
-            app.clone(),
-            meeting_id_clone,
-            meeting_folder_path,
-            language,
-            model,
-            provider,
-        )
-        .await;
+        if super::common::batch_job_running() {
+            let _ = app.emit(
+                "retranscription-progress",
+                RetranscriptionProgress {
+                    meeting_id: meeting_id_clone.clone(),
+                    stage: "queued".to_string(),
+                    progress_percentage: 0,
+                    message: crate::i18n::tr(
+                        "In coda: un'altra trascrizione è in corso",
+                        "Queued: another transcription is running",
+                    )
+                    .to_string(),
+                },
+            );
+        }
+        let result = match wait_turn_cancellable().await {
+            Some(job) => {
+                retranscribe_in_turn(job, app.clone(), meeting_id_clone, meeting_folder_path, language, model, provider).await
+            }
+            None => {
+                let _ = app.emit(
+                    "retranscription-error",
+                    RetranscriptionError { meeting_id: meeting_id_clone, error: "Retranscription cancelled".to_string() },
+                );
+                Err(anyhow!("Retranscription cancelled"))
+            }
+        };
 
         match result {
             // Dixit: the new segments get their speakers back (the saved diarization is matched
@@ -903,10 +983,9 @@ pub async fn start_retranscription_command<R: Runtime>(
 
 #[tauri::command]
 pub async fn cancel_retranscription_command() -> Result<(), String> {
-    if !is_retranscription_in_progress() {
+    if !cancel_waiting_or_running() {
         return Err("No retranscription in progress".to_string());
     }
-    cancel_retranscription();
     Ok(())
 }
 
@@ -996,19 +1075,34 @@ mod tests {
     }
 
     #[test]
-    fn test_cancellation_flag() {
-        // Reset flag to known state
+    fn an_empty_final_pass_does_not_wipe_the_live_transcript() {
+        assert!(keeps_live_transcript(0, 12));
+        assert!(!keeps_live_transcript(0, 0), "a silent recording is just empty");
+        assert!(!keeps_live_transcript(9, 12));
+    }
+
+    #[tokio::test]
+    async fn cancel_reaches_the_queued_manual_job_before_the_running_one() {
+        assert!(!cancel_waiting_or_running(), "nothing to cancel");
+
+        // Another meeting's final pass holds the engine.
+        let running = super::super::common::acquire_batch_job().await;
+        let _final_pass = RetranscriptionGuard::acquire().unwrap();
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
-        RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
 
-        assert!(!is_retranscription_in_progress());
+        let queued = tokio::spawn(async { wait_turn_cancellable().await.is_some() });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!queued.is_finished(), "«Ritrascrivi» during a final pass waits its turn");
 
-        // Test cancellation
-        cancel_retranscription();
+        assert!(cancel_waiting_or_running());
+        let got_the_engine = tokio::time::timeout(std::time::Duration::from_secs(5), queued).await;
+        assert!(!got_the_engine.expect("cancelled while still queued").unwrap());
+        assert!(!RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst), "the final pass goes on");
+
+        assert!(cancel_waiting_or_running(), "with nothing queued the cancel is for the running job");
         assert!(RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
-
-        // Reset for other tests
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
+        drop(running);
     }
 
     #[test]

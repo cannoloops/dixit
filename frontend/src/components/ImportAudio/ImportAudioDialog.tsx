@@ -120,6 +120,7 @@ export function ImportAudioDialog({
   } = useImportAudio({
     onComplete: handleImportComplete,
     onError: handleImportError,
+    onBackgroundComplete: refetchMeetings,
   });
 
   // Reset state only when dialog transitions from closed to open

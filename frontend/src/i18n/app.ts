@@ -5,6 +5,7 @@ export const t = makeT({
   it: {
     recording: 'In registrazione',
     alreadyRunning: "Un'operazione è già in corso: aspetta che finisca.",
+    noAudioFile: 'Questa riunione non ha un file audio: non si può ritrascrivere.',
     saved: 'Salvata',
     verifyNames: 'Nomi da verificare',
     cancelled: 'Annullata',
@@ -19,6 +20,7 @@ export const t = makeT({
   en: {
     recording: 'Recording',
     alreadyRunning: 'This is already running: wait for it to finish.',
+    noAudioFile: 'This meeting has no audio file, so it cannot be transcribed again.',
     saved: 'Saved',
     verifyNames: 'Check names',
     cancelled: 'Cancelled',
