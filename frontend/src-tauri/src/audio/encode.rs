@@ -39,6 +39,7 @@ pub fn encode_single_audio(
     let mut command = Command::new(ffmpeg_path);
     command
         .args([
+            "-y", // a chunk left half-written by a failed attempt must not block the retry
             "-f",
             "f32le",
             "-ar",
@@ -74,16 +75,17 @@ pub fn encode_single_audio(
     debug!("FFmpeg command: {:?}", command);
 
     #[allow(clippy::zombie_processes)]
-    let mut ffmpeg = command.spawn().expect("Failed to spawn FFmpeg process");
+    let mut ffmpeg = command.spawn().map_err(|e| anyhow::anyhow!("Failed to spawn FFmpeg: {e}"))?;
     debug!("FFmpeg process spawned");
-    let mut stdin = ffmpeg.stdin.take().expect("Failed to open stdin");
+    let mut stdin = ffmpeg.stdin.take().ok_or_else(|| anyhow::anyhow!("FFmpeg stdin not available"))?;
 
-    stdin.write_all(data)?;
+    // A write error (FFmpeg gave up early) is reported after reaping the process, with its status.
+    let written = stdin.write_all(data);
 
     debug!("Dropping stdin");
     drop(stdin);
     debug!("Waiting for FFmpeg process to exit");
-    let output = ffmpeg.wait_with_output().unwrap();
+    let output = ffmpeg.wait_with_output()?;
     let status = output.status;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -101,5 +103,6 @@ pub fn encode_single_audio(
         ));
     }
 
+    written?;
     Ok(())
 }

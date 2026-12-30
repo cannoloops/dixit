@@ -150,6 +150,32 @@ fn map_recording_start_error<R: Runtime>(
     }
 }
 
+/// Tells the user, wherever they are: a system notification (the window is usually hidden during
+/// a call) and the `recording-error` event for the open window.
+fn report_recording_problem<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    crate::autopilot::notify(app, title, body);
+    let _ = app.emit("recording-error", format!("{title}. {body}"));
+}
+
+/// Both start paths install the same callbacks on a new manager.
+fn install_error_callbacks<R: Runtime>(app: &AppHandle<R>, manager: &mut RecordingManager) {
+    let app_for_error = app.clone();
+    manager.set_error_callback(move |error| {
+        let _ = app_for_error.emit("recording-error", error.user_message());
+    });
+    let app_for_save = app.clone();
+    manager.set_save_error_callback(move || {
+        report_recording_problem(
+            &app_for_save,
+            crate::i18n::tr("Dixit non riesce a salvare l'audio", "Dixit cannot save the audio"),
+            crate::i18n::tr(
+                "Controlla lo spazio libero sul disco: la registrazione continua e riprova da sola.",
+                "Check the free disk space: the recording goes on and retries on its own.",
+            ),
+        );
+    });
+}
+
 // ============================================================================
 // DEVICE RESOLUTION
 // ============================================================================
@@ -394,11 +420,7 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
     });
     manager.set_meeting_name(Some(effective_meeting_name));
 
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
+    install_error_callbacks(&app, &mut manager);
 
     // Start recording with resolved devices (replaces start_recording_with_defaults_and_auto_save call)
     let transcription_receiver = manager
@@ -582,11 +604,7 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
     });
     manager.set_meeting_name(Some(effective_meeting_name));
 
-    // Set up error callback
-    let app_for_error = app.clone();
-    manager.set_error_callback(move |error| {
-        let _ = app_for_error.emit("recording-error", error.user_message());
-    });
+    install_error_callbacks(&app, &mut manager);
 
     // Start recording with specified devices and auto_save setting
     let transcription_receiver = manager
@@ -1038,7 +1056,22 @@ pub async fn stop_recording<R: Runtime>(
                     "⚠️ Error during recording cleanup (transcripts preserved): {}",
                     e
                 );
-                // Don't fail shutdown - transcripts are already preserved
+                // Don't fail shutdown - transcripts are already preserved - but say it.
+                let folder = meeting_folder
+                    .as_ref()
+                    .and_then(|f| f.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let body = if crate::i18n::it() {
+                    format!("La trascrizione live è salva; i pezzi di audio restano nella cartella «{folder}». Controlla lo spazio libero sul disco.")
+                } else {
+                    format!("The live transcript is safe; the audio pieces are still in the folder \"{folder}\". Check the free disk space.")
+                };
+                report_recording_problem(
+                    &app,
+                    crate::i18n::tr("Audio della registrazione non salvato", "Recording audio not saved"),
+                    &body,
+                );
             }
             Err(_) => {
                 warn!("⏱️ File I/O timeout (5 minutes) reached during save, continuing shutdown");

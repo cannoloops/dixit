@@ -389,7 +389,8 @@ impl RecordingManager {
             }
             Err(e) => {
                 error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
+                // The stop goes on (the transcript is on disk), but the caller tells the user.
+                return Err(anyhow::anyhow!(e));
             }
         }
 
@@ -519,6 +520,11 @@ impl RecordingManager {
     /// Set the meeting name for this recording session
     pub fn set_meeting_name(&mut self, name: Option<String>) {
         self.recording_saver.set_meeting_name(name);
+    }
+
+    /// What to do the first time the audio cannot be written to disk during the recording.
+    pub fn set_save_error_callback(&mut self, callback: impl Fn() + Send + Sync + 'static) {
+        self.recording_saver.set_save_error_callback(callback);
     }
 
     /// Add a structured transcript segment to be saved later
