@@ -35,7 +35,7 @@ Va fatto una volta sola: gli aggiornamenti successivi li installi da dentro Dixi
 
 ## Primo avvio
 
-1. Dixit scarica i modelli del livello adatto al tuo Mac (vedi «Livello dei modelli» più sotto): da circa 6,5 GB per il livello Base a circa 9 GB per l'Alto. Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Inizia download** e mostra velocità e tempo che manca; con **Più tardi** Dixit si chiude. Se il download si interrompe o chiudi Dixit, al prossimo avvio riparte da solo da dove era arrivato.
+1. Dixit scarica i modelli del livello adatto al tuo Mac (vedi «Livello dei modelli» più sotto): da circa 6,5 GB per il livello Base a circa 9 GB per l'Alto. Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Inizia download** e mostra velocità e tempo che manca; con **Più tardi** Dixit si chiude e al prossimo avvio te lo richiede. Se invece il download era già partito e si interrompe, al prossimo avvio riprende da solo da dove era arrivato.
 2. Poi chiede tre permessi di macOS:
    - **Microfono:** per la tua voce;
    - **Registrazione schermo e audio di sistema:** per l'audio degli altri partecipanti;
@@ -60,7 +60,7 @@ Il live e il riassunto sono uguali per tutti i livelli. Accanto al livello adatt
 Se il livello che usi non è quello consigliato, all'avvio Dixit te lo propone una sola volta: **Passa a …** cambia livello, **Tieni …** lascia tutto com'è. Puoi cambiare idea quando vuoi dalle Impostazioni.
 ## Registrare una riunione
 
-- **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra per 20 secondi un banner con **Annulla**. Si ferma quando la call finisce. La riunione prende il titolo della call, quando Dixit riesce a leggerlo.
+- **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra per 20 secondi un banner con **Annulla**, che butta la registrazione: la cartella va nel Cestino. Si ferma quando la call finisce. La riunione prende il titolo della call, quando Dixit riesce a leggerlo.
 - **A mano:** avvia e ferma la registrazione dalla finestra di Dixit o dal menu dell'icona. Se la avvii durante una call, Dixit la collega alla call e si ferma da solo quando finisce. Fuori da una call la nuova registrazione si chiama «Riunione».
 - Mentre registri vedi la trascrizione live. I nomi dei parlanti arrivano a fine riunione.
 - **Google Meet nel browser:** per avere i nomi dei parlanti Dixit accende i sottotitoli di Meet a inizio call. Li vedi solo tu, non gli altri. Se li spegni, Dixit non li riaccende.
@@ -73,11 +73,10 @@ L'icona di Dixit nella barra dei menu ha i comandi principali: **Avvia registraz
 - **Annulla registrazione** butta la riunione in corso: la sua cartella va nel Cestino, da cui la puoi recuperare.
 - Chiudere la finestra non chiude Dixit. Se esci (**Cmd+Q** o **Esci da Dixit**) mentre registri, Dixit prima ferma e salva, poi si chiude.
 - Se l'audio non si riesce a salvare (per esempio a disco pieno) Dixit ti avvisa: controlla lo spazio libero.
-- Se Dixit si chiude per un problema durante una registrazione, al riavvio propone di recuperarla.
 
 ## Note durante la call
 
-Scrivi nel campo note e premi **Invio**: la nota resta agganciata al punto della trascrizione in cui l'hai scritta, anche se hai messo in pausa; compare dentro la trascrizione e aiuta il riassunto. Le note si modificano e si eliminano dalla vista della riunione.
+Scrivi nel campo note e premi **Invio**: la nota resta agganciata al punto della trascrizione in cui l'hai scritta e compare dentro la trascrizione e aiuta il riassunto. Le note si modificano e si eliminano dalla vista della riunione.
 
 ## A fine call
 
@@ -131,4 +130,4 @@ L'audio è la parte che pesa: circa 30 MB per ora di riunione. Quanto occupano l
 
 ## Aggiornamenti
 
-Dixit cerca da solo gli aggiornamenti e ti avvisa; riunioni, impostazioni e modelli restano. Per installarne uno premi **Dettagli**, leggi cosa cambia e scegli **Scarica e installa**: Dixit si riavvia. L'installazione aspetta che registrazione e trascrizione siano finite. Puoi anche cercarlo a mano con **Controlla aggiornamenti…** dal menu dell'icona. Al primo avvio della nuova versione un pannello riassume le novità. Per rivederlo: **Info** (in fondo alla barra laterale) › **Rivedi le novità**; dallo stesso pannello si apre anche la **Guida**. Dopo un aggiornamento macOS può chiedere di nuovo i permessi; se i nomi o l'avvio automatico non funzionano più, togli e riaggiungi Dixit in **Impostazioni di Sistema › Privacy e sicurezza › Accessibilità**.
+Dixit cerca da solo gli aggiornamenti e ti avvisa; riunioni, impostazioni e modelli restano. Per installarne uno premi **Dettagli**, leggi cosa cambia e scegli **Scarica e installa**: Dixit si riavvia. Non si può installare durante una registrazione o la trascrizione definitiva: aspetta che finiscano. Puoi anche cercarlo a mano con **Controlla aggiornamenti…** dal menu dell'icona. Al primo avvio della nuova versione un pannello riassume le novità. Per rivederlo: **Info** (in fondo alla barra laterale) › **Rivedi le novità**; dallo stesso pannello si apre anche la **Guida**. Dopo un aggiornamento macOS può chiedere di nuovo i permessi; se i nomi o l'avvio automatico non funzionano più, togli e riaggiungi Dixit in **Impostazioni di Sistema › Privacy e sicurezza › Accessibilità**.
