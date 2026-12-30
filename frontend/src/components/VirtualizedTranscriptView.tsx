@@ -13,6 +13,7 @@ import { formatClock } from "./RecordingStatusBar";
 import { SpeakerName } from "@/components/dixit";
 import { TranscriptSegmentData } from "@/types";
 import { cn } from "@/lib/utils";
+import { ConfirmationModal } from "@/components/ConfirmationModel/confirmation-modal";
 import { t } from "@/i18n/recording";
 
 export interface VirtualizedTranscriptViewProps {
@@ -176,6 +177,7 @@ const NoteLine = memo(function NoteLine({
     onDelete?: (id: string) => void;
 }) {
     const [editing, setEditing] = useState(false);
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
     const [draft, setDraft] = useState(segment.text);
     const commit = () => {
         const text = draft.trim();
@@ -236,7 +238,7 @@ const NoteLine = memo(function NoteLine({
                                         variant="ghost"
                                         title={t('noteDelete')}
                                         aria-label={t('noteDelete')}
-                                        onClick={() => onDelete(segment.id)}
+                                        onClick={() => setConfirmingDelete(true)}
                                     >
                                         <Trash2 />
                                     </Button>
@@ -246,6 +248,13 @@ const NoteLine = memo(function NoteLine({
                     </>
                 )}
             </div>
+            <ConfirmationModal
+                isOpen={confirmingDelete}
+                title={t('noteDeleteTitle')}
+                text={t('noteDeleteConfirm')}
+                onCancel={() => setConfirmingDelete(false)}
+                onConfirm={() => { setConfirmingDelete(false); onDelete?.(segment.id); }}
+            />
         </div>
     );
 });

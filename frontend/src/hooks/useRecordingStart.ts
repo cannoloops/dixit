@@ -280,7 +280,7 @@ export function useRecordingStart(
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
               if (!isRuntimeError) {
-                alert(t('startFailedAlert', { error: errorMsg }));
+                toast.error(t('startFailedTitle'), { description: errorMsg });
               }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
@@ -378,7 +378,7 @@ export function useRecordingStart(
             ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
             : errorMsg);
           if (!isRuntimeError) {
-            alert(t('startFailedAlert', { error: errorMsg }));
+            toast.error(t('startFailedTitle'), { description: errorMsg });
           }
         }
         Analytics.trackButtonClick('start_recording_error', 'sidebar_direct');

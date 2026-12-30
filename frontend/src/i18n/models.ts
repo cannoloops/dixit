@@ -32,6 +32,8 @@ export const t = makeT({
     redownloadOf: 'Scarica di nuovo {name}',
     deleteModelOf: 'Elimina {name}',
     deleteModelTitle: 'Elimina il modello per liberare spazio',
+    deleteModelConfirmTitle: 'Eliminare {name}?',
+    deleteModelConfirm: 'Il file del modello viene cancellato. Per riusarlo dovrai scaricarlo di nuovo.',
     downloadFailedReason: 'Download non riuscito: {reason}. Controlla la connessione e premi Riprova.',
     corruptedMessage: 'Il file è danneggiato. Scaricalo di nuovo oppure elimina il modello.',
 
@@ -226,6 +228,8 @@ export const t = makeT({
     redownloadOf: 'Download {name} again',
     deleteModelOf: 'Delete {name}',
     deleteModelTitle: 'Delete model to free up space',
+    deleteModelConfirmTitle: 'Delete {name}?',
+    deleteModelConfirm: 'The model file is removed. To use it again you will have to download it.',
     downloadFailedReason: 'Download failed: {reason}. Check your connection and press Retry.',
     corruptedMessage: 'The file is damaged. Download it again or delete the model.',
 

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, useRef } from 'react';
 import { Play, Pause, Square, Mic, AlertCircle, X, Loader2 } from 'lucide-react';
 import { SummaryResponse } from '@/types/summary';
 import { listen } from '@tauri-apps/api/event';
+import { toast } from 'sonner';
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from '@/components/ui/button';
 import { RecordingStatusBar } from '@/components/RecordingStatusBar';
@@ -69,7 +70,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         console.log('Tauri is initialized and ready, is_recording result:', result);
       } catch (error) {
         console.error('Tauri initialization error:', error);
-        alert(t('initFailed'));
+        toast.error(t('initFailed'));
       }
     };
     checkTauri();
@@ -192,7 +193,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording paused successfully');
     } catch (error) {
       console.error('Failed to pause recording:', error);
-      alert(t('pauseFailed'));
+      toast.error(t('pauseFailed'));
     } finally {
       setIsPausing(false);
     }
@@ -210,7 +211,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
       console.log('Recording resumed successfully');
     } catch (error) {
       console.error('Failed to resume recording:', error);
-      alert(t('resumeFailed'));
+      toast.error(t('resumeFailed'));
     } finally {
       setIsResuming(false);
     }

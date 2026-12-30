@@ -360,7 +360,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         console.log('✅ MAIN transcript listener setup complete');
       } catch (error) {
         console.error('❌ Failed to setup MAIN transcript listener:', error);
-        alert(t('listenerFailed'));
+        toast.error(t('listenerFailed'));
       }
     };
 

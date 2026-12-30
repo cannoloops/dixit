@@ -2,9 +2,11 @@
 
 // Dense model list shared by the transcription and summary model managers:
 // hairline-separated rows with name, size, state and action. No cards, no coloured badges.
+import { useState } from 'react';
 import { Check, Download, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { t } from '@/i18n/models';
 
 export type ModelRowState =
@@ -87,6 +89,7 @@ interface ModelRowProps {
 export function ModelRow({ name, detail, size, labels, state, onSelect, onDownload, onCancel, onDelete }: ModelRowProps) {
   const failed = state.kind === 'error' || state.kind === 'corrupted';
   const cancelling = state.kind === 'downloading' && state.cancelling;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const deleteButton = onDelete && (
     <Button
@@ -97,7 +100,7 @@ export function ModelRow({ name, detail, size, labels, state, onSelect, onDownlo
         'h-7 w-7 text-muted-foreground hover:text-destructive',
         state.kind === 'installed' && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
       )}
-      onClick={onDelete}
+      onClick={() => setConfirmingDelete(true)}
       title={t('deleteModelTitle')}
       aria-label={t('deleteModelOf', { name })}
     >
@@ -199,6 +202,16 @@ export function ModelRow({ name, detail, size, labels, state, onSelect, onDownlo
           {state.message}
         </p>
       )}
+      <ConfirmationModal
+        isOpen={confirmingDelete}
+        title={t('deleteModelConfirmTitle', { name })}
+        text={t('deleteModelConfirm')}
+        onCancel={() => setConfirmingDelete(false)}
+        onConfirm={() => {
+          setConfirmingDelete(false);
+          onDelete?.();
+        }}
+      />
     </li>
   );
 }
