@@ -27,11 +27,16 @@ pub fn api_set_auto_summary(enabled: bool) {
     AUTO_SUMMARY.store(enabled, Ordering::SeqCst);
 }
 
-/// Real names only: the diarization's "Parlante X" / "Altri" labels end up listed as participants.
+/// Real names only: the diarization's "Parlante X" / "Altri" labels, and the "Relatore 1" /
+/// "Speaker 1" Teams gives to a voice it cannot name, end up listed as participants.
 pub(crate) fn is_named(speaker: &str) -> bool {
     let s = speaker.trim();
     let generic = s == "Altri"
-        || s.strip_prefix("Parlante ").is_some_and(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_uppercase()));
+        || ["Parlante ", "Relatore ", "Speaker "].iter().any(|prefix| {
+            s.strip_prefix(prefix).is_some_and(|l| {
+                !l.is_empty() && (l.chars().all(|c| c.is_ascii_uppercase()) || l.chars().all(|c| c.is_ascii_digit()))
+            })
+        });
     !s.is_empty() && !generic
 }
 
@@ -373,7 +378,8 @@ mod tests {
     fn generic_speaker_labels_are_dropped() {
         assert!(super::is_named("Manuguerra"));
         assert!(super::is_named("Parlante Rossi"));
-        for label in ["Parlante A", "Parlante AK", "Altri", " "] {
+        assert!(super::is_named("Relatore Rossi"));
+        for label in ["Parlante A", "Parlante AK", "Altri", " ", "Relatore 1", "Speaker 12", "Speaker B"] {
             assert!(!super::is_named(label), "{label}");
         }
     }

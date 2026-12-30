@@ -172,6 +172,57 @@ pub fn recommended_tier() -> Tier {
 
 static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 
+/// Holds `DOWNLOADING` for one download and gives it back however the download ends: a panic
+/// in the middle used to leave it set, and every later attempt answered "already in progress".
+struct DownloadTurn;
+
+impl DownloadTurn {
+    fn take() -> Result<Self, String> {
+        match DOWNLOADING.swap(true, Ordering::SeqCst) {
+            true => Err("Download already in progress".into()),
+            false => Ok(DownloadTurn),
+        }
+    }
+}
+
+impl Drop for DownloadTurn {
+    fn drop(&mut self) {
+        DOWNLOADING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Room left on the disk beyond the models, so the download does not fill it to the last byte.
+const DISK_MARGIN: u64 = 500 * 1024 * 1024;
+
+fn part_path(dest: &Path) -> PathBuf {
+    dest.with_file_name(format!("{}.part", dest.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Bytes of `models` already on disk as interrupted downloads.
+fn partial_bytes(root: &Path, models: &[&Model]) -> u64 {
+    models.iter().map(|m| part_path(&root.join(m.rel)).metadata().map_or(0, |md| md.len().min(m.size))).sum()
+}
+
+/// Free bytes on the volume that holds `path` (None when it cannot be read: no check then).
+fn free_bytes(path: &Path) -> Option<u64> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    disks.list().iter().filter(|d| path.starts_with(d.mount_point())).max_by_key(|d| d.mount_point().as_os_str().len()).map(|d| d.available_space())
+}
+
+/// Err with how much to free when `needed` more bytes (plus the margin) do not fit in `free`.
+fn check_room(needed: u64, free: Option<u64>) -> anyhow::Result<()> {
+    let gb = |b: u64| b as f64 / 1e9;
+    match free {
+        Some(free) if needed > 0 && free < needed + DISK_MARGIN => anyhow::bail!(
+            "Not enough disk space: free up {:.1} GB ({:.1} GB to download, {:.1} GB free)",
+            gb(needed + DISK_MARGIN - free),
+            gb(needed),
+            gb(free)
+        ),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -217,18 +268,42 @@ pub fn base_models_missing_bytes<R: tauri::Runtime>(app: tauri::AppHandle<R>) ->
 /// Downloads every missing model, resuming `.part` files. Emits `base-models-progress`.
 #[tauri::command]
 pub async fn base_models_download<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
-    if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return Err("Download already in progress".into());
-    }
-    let result = download_all(&app).await.map_err(|e| format!("{e:#}"));
-    DOWNLOADING.store(false, Ordering::SeqCst);
-    result
+    let _turn = DownloadTurn::take()?;
+    download_all(&app).await.map_err(|e| format!("{e:#}"))
+}
+
+/// What the first-launch gate needs to decide what to show.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseModelsState {
+    /// Bytes of the models still missing (0 = ready).
+    missing_bytes: u64,
+    /// Of those, bytes already on disk from an interrupted download: above 0 the download was
+    /// started before and can be resumed without asking again.
+    partial_bytes: u64,
+    /// Free bytes on the disk of the models folder (None when it cannot be read).
+    free_bytes: Option<u64>,
+    downloading: bool,
+}
+
+#[tauri::command]
+pub fn base_models_state<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<BaseModelsState, String> {
+    let root = models_root(&app)?;
+    let todo = missing(&root);
+    Ok(BaseModelsState {
+        missing_bytes: todo.iter().map(|m| m.size).sum(),
+        partial_bytes: partial_bytes(&root, &todo),
+        free_bytes: free_bytes(&root),
+        downloading: DOWNLOADING.load(Ordering::SeqCst),
+    })
 }
 
 async fn download_all<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> anyhow::Result<()> {
     let root = models_root(app).map_err(anyhow::Error::msg)?;
     let todo = missing(&root);
     let total: u64 = todo.iter().map(|m| m.size).sum();
+    tokio::fs::create_dir_all(&root).await?;
+    check_room(total - partial_bytes(&root, &todo), free_bytes(&root))?;
     let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build()?;
     let mut done = 0u64;
     let mut last_emit = Instant::now();
@@ -312,12 +387,8 @@ pub async fn model_tier_set<R: tauri::Runtime>(
     state: tauri::State<'_, crate::state::AppState>,
     tier: Tier,
 ) -> Result<(), String> {
-    if DOWNLOADING.swap(true, Ordering::SeqCst) {
-        return Err("Download already in progress".into());
-    }
-    let result = set_tier(&app, &state, tier).await.map_err(|e| format!("{e:#}"));
-    DOWNLOADING.store(false, Ordering::SeqCst);
-    result
+    let _turn = DownloadTurn::take()?;
+    set_tier(&app, &state, tier).await.map_err(|e| format!("{e:#}"))
 }
 
 async fn set_tier<R: tauri::Runtime>(
@@ -328,6 +399,8 @@ async fn set_tier<R: tauri::Runtime>(
     let root = models_root(app).map_err(anyhow::Error::msg)?;
     let m = tier.whisper();
     if !present(&root, m) {
+        // The old tier's file goes only after the new one is in place: both must fit for a while.
+        check_room(m.size - partial_bytes(&root, &[m]), free_bytes(&root))?;
         let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build()?;
         let mut last_emit = Instant::now();
         download_one(&client, &root.join(m.rel), m, |n| {
@@ -373,7 +446,8 @@ async fn download_one_within(
 ) -> anyhow::Result<()> {
     use anyhow::{bail, Context};
     tokio::fs::create_dir_all(dest.parent().context("no parent")?).await?;
-    let part = dest.with_file_name(format!("{}.part", dest.file_name().context("no file name")?.to_string_lossy()));
+    dest.file_name().context("no file name")?;
+    let part = part_path(dest);
 
     // Resume: hash what is already there, then ask for the rest.
     let mut hasher = Sha256::new();
@@ -389,6 +463,12 @@ async fn download_one_within(
             hasher.update(&buf[..n]);
             have += n as u64;
         }
+    }
+    if have == m.size && format!("{:x}", hasher.clone().finalize()) == m.sha256 {
+        // Everything arrived and the app closed before the rename: nothing to download again.
+        tokio::fs::rename(&part, dest).await?;
+        on_bytes(have);
+        return Ok(());
     }
     if have >= m.size {
         hasher = Sha256::new();
@@ -474,6 +554,42 @@ mod tests {
         assert!(err.to_string().contains("connection lost"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(std::fs::read(dir.path().join("model.bin.part")).unwrap(), b"abc");
+    }
+
+    #[tokio::test]
+    async fn a_complete_part_is_kept_without_downloading_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("model.bin");
+        std::fs::write(part_path(&dest), b"abc").unwrap();
+        // sha256("abc"); nothing listens on the URL, so any request would fail
+        let m = Model { rel: "model.bin", url: "http://127.0.0.1:9/model.bin", size: 3, sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" };
+        download_one_within(&reqwest::Client::new(), &dest, &m, Duration::from_millis(300), |_| {}).await.unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+        assert!(!part_path(&dest).exists());
+        assert_eq!(partial_bytes(dir.path(), &[&m]), 0);
+    }
+
+    #[test]
+    fn a_full_disk_is_refused_before_starting_with_how_much_to_free() {
+        let gb = 1_000_000_000u64;
+        let err = check_room(9 * gb, Some(4 * gb)).unwrap_err().to_string();
+        assert!(err.starts_with("Not enough disk space: free up 5.5 GB (9.0 GB to download, 4.0 GB free)"), "{err}");
+        assert!(check_room(9 * gb, Some(10 * gb)).is_ok());
+        assert!(check_room(0, Some(0)).is_ok()); // nothing left to download
+        assert!(check_room(9 * gb, None).is_ok()); // the disk cannot be read: try anyway
+        assert!(free_bytes(&std::env::temp_dir()).is_some_and(|b| b > 0));
+    }
+
+    #[test]
+    fn the_download_turn_is_given_back_even_after_a_panic() {
+        let turn = DownloadTurn::take().unwrap();
+        assert!(DownloadTurn::take().is_err());
+        drop(turn);
+        let _ = std::panic::catch_unwind(|| {
+            let _turn = DownloadTurn::take().unwrap();
+            panic!("in the middle of a download");
+        });
+        assert!(DownloadTurn::take().is_ok());
     }
 
     #[test]

@@ -188,8 +188,17 @@ impl TranscriptsRepository {
 
         match transcript_lower.find(&query_lower) {
             Some(match_index) => {
-                let start_index = match_index.saturating_sub(100);
-                let end_index = (match_index + query.len() + 100).min(transcript.len());
+                // Byte offsets can land inside "è" or an emoji (and lowercasing can shift them):
+                // move both ends back to a character boundary before slicing.
+                let boundary = |mut i: usize| {
+                    i = i.min(transcript.len());
+                    while !transcript.is_char_boundary(i) {
+                        i -= 1;
+                    }
+                    i
+                };
+                let start_index = boundary(match_index.saturating_sub(100));
+                let end_index = boundary(match_index + query.len() + 100);
 
                 let mut context = String::new();
                 if start_index > 0 {
@@ -203,6 +212,25 @@ impl TranscriptsRepository {
             }
             None => transcript.chars().take(200).collect(), // Fallback to the start of the transcript
         }
+    }
+}
+
+#[cfg(test)]
+mod match_context_tests {
+    use super::*;
+
+    /// The cut fell inside a multi-byte character and the search panicked.
+    #[test]
+    fn the_context_of_a_match_is_cut_between_characters() {
+        let filler = "perché è più così 🙂 ".repeat(12);
+        for shift in 0..27 {
+            let pad = "a".repeat(shift);
+            let transcript = format!("{filler}{pad}il budget{pad}{filler}");
+            let context = TranscriptsRepository::get_match_context(&transcript, "BUDGET");
+            assert!(context.contains("il budget"), "{context}");
+            assert!(context.starts_with("...") && context.ends_with("..."));
+        }
+        assert_eq!(TranscriptsRepository::get_match_context("più 🙂", "assente"), "più 🙂");
     }
 }
 
