@@ -80,6 +80,11 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
+  // The static export bakes the build machine's language into <html>: set the real one.
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [])
+
   const [showOnboarding, setShowOnboarding] = useState(false)
   // Render only on the client: language and appearance come from the system at runtime,
   // so the statically exported HTML must not carry text that would mismatch on hydration.
