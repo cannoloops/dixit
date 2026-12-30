@@ -902,7 +902,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         // Up to 10 minutes for the live queue, one when Dixit is quitting: the audio must be
         // merged and the meeting saved before the exit gives up, and the final pass rewrites
         // the text from the audio at the next start anyway.
-        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), AUDIO_SAVED.load(Ordering::SeqCst))).await {
+        match wait_for_live_queue(task_handle, || live_queue_limit(EXITING.load(Ordering::SeqCst), rewritten_by_final_pass())).await {
             Some(Ok(())) => {
                 info!("✅ ALL transcription chunks processed successfully - no data lost");
             }
@@ -911,7 +911,7 @@ async fn stop_tail<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
                 // Continue anyway - the worker may have processed most chunks
             }
             None => {
-                if AUDIO_SAVED.load(Ordering::SeqCst) {
+                if rewritten_by_final_pass() {
                     warn!("⏱️ Live transcription queue not empty in time: worker stopped, the stop goes on (the final pass rewrites the text from the saved audio)");
                 } else {
                     // Nothing can tell the user at the next start: without the audio there is
@@ -1269,15 +1269,21 @@ static EXITING: AtomicBool = AtomicBool::new(false);
 /// The recording in progress saves its audio («Salva le registrazioni audio»).
 static AUDIO_SAVED: AtomicBool = AtomicBool::new(true);
 
-/// Quitting, the live text still in the queue can wait for the final pass at the next start,
-/// which needs the saved audio. Without it that text exists nowhere else: the queue gets all the
-/// time the exit allows.
-fn live_queue_limit(exiting: bool, audio_saved: bool) -> std::time::Duration {
-    std::time::Duration::from_secs(match (exiting, audio_saved) {
-        (false, _) => 600,
-        (true, true) => 60,
-        (true, false) => 110,
+/// How long a stop waits for the live queue. When the final pass will rewrite the text from
+/// the saved audio the queue is not worth more than a minute: quitting, and also in normal use,
+/// where a stop that waits ten minutes keeps the next call from being recorded. Without the
+/// final pass that text exists nowhere else: ten minutes, or all the time the exit allows.
+fn live_queue_limit(exiting: bool, rewritten_by_final_pass: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(match (rewritten_by_final_pass, exiting) {
+        (true, _) => 60,
+        (false, true) => 110,
+        (false, false) => 600,
     })
+}
+
+/// The recording being stopped saves its audio and has the final pass on.
+fn rewritten_by_final_pass() -> bool {
+    AUDIO_SAVED.load(Ordering::SeqCst) && crate::audio::transcription::engine::FINAL_PASS.load(Ordering::SeqCst)
 }
 
 /// Waits for the live transcription worker to empty its queue, at most `limit()`, read again
@@ -2113,6 +2119,10 @@ pub(crate) mod tests {
         assert!(live_queue_limit(true, true) + Duration::from_secs(60) < EXIT_STOP_LIMIT, "room left for the merge and the row");
         // Without saved audio no final pass will redo that text: it gets the time the exit allows.
         assert!(live_queue_limit(true, false) > live_queue_limit(true, true));
+        // Not quitting: a minute when the final pass rewrites the text (the next call is waiting
+        // to be recorded), ten when the live text is all there is.
+        assert_eq!(live_queue_limit(false, true), Duration::from_secs(60));
+        assert_eq!(live_queue_limit(false, false), Duration::from_secs(600));
         assert!(live_queue_limit(true, false) + Duration::from_secs(60) < EXIT_STOP_LIMIT);
         // A worker with ten minutes of queue; the quit arrives while the stop is waiting for it.
         let ended = Arc::new(AtomicBool::new(false));
@@ -2134,7 +2144,7 @@ pub(crate) mod tests {
             quit.store(true, Ordering::SeqCst);
         });
         let started = std::time::Instant::now();
-        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, true) };
+        let limit = || if exiting.load(Ordering::SeqCst) { Duration::ZERO } else { live_queue_limit(false, false) };
         assert!(wait_for_live_queue(worker, limit).await.is_none());
         assert!(started.elapsed() < Duration::from_secs(5));
         tokio::time::sleep(Duration::from_millis(50)).await;
