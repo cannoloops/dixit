@@ -46,7 +46,7 @@ default = ["platform-default"]  # Automatically enables best backend per platfor
 platform-default = []
 
 # Manual GPU acceleration options (for power users to override defaults)
-metal = ["whisper-rs/metal"]       # macOS: Apple Metal GPU (Auto-enabled on macOS)
+metal = ["whisper-rs/metal"]       # macOS: Apple Metal GPU. Already on without the flag: the macOS whisper-rs dependency below enables it
 coreml = ["whisper-rs/coreml"]     # macOS: Apple CoreML acceleration
 cuda = ["whisper-rs/cuda"]         # Windows/Linux: NVIDIA CUDA GPU
 vulkan = ["whisper-rs/vulkan"]     # Windows/Linux: AMD/Intel Vulkan GPU
