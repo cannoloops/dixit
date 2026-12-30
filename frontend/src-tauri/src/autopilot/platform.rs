@@ -185,6 +185,12 @@ pub fn meeting_title(platform: Platform, window_title: &str) -> Option<String> {
 /// other, or both titles give the same meeting name.
 // ponytail: a view that drops the meeting name from its title (no segment to match) still reads as
 // a new call; telling it apart would need the meeting id, which Teams does not show in the title.
+/// The call named by `reference` is over and another one is on: some window names a meeting and
+/// none of them is that call. With no title to read nothing is known, and the call goes on.
+pub fn another_call(platform: Platform, reference: &str, titles: &[String]) -> bool {
+    !titles.is_empty() && !titles.iter().any(|t| same_call(platform, reference, t))
+}
+
 pub fn same_call(platform: Platform, a: &str, b: &str) -> bool {
     if a.trim() == b.trim() {
         return true;
@@ -215,6 +221,15 @@ pub fn same_call(platform: Platform, a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_meet_window_in_front_does_not_split_the_recording() {
+        let call = "Meet - SAL Contoso - Google Chrome".to_string();
+        let other = "Meet - Retrospettiva - Google Chrome".to_string();
+        assert!(!another_call(Platform::Meet, &call, &[other.clone(), call.clone()]), "the call is still in a window");
+        assert!(another_call(Platform::Meet, &call, &[other]), "only the other meeting is left");
+        assert!(!another_call(Platform::Meet, &call, &[]));
+    }
 
     #[test]
     fn same_meeting_in_an_unknown_view_is_the_same_call() {

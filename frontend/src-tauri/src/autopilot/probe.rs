@@ -64,15 +64,24 @@ pub fn call_title(platform: Platform) -> Option<String> {
 /// Whole title of the call window (Teams call window, Meet tab), when it names a meeting: what
 /// the identity check compares with `platform::same_call`. Walks the Teams tree, not cheap.
 pub fn call_window_title(platform: Platform) -> Option<String> {
-    match platform {
+    call_window_titles(platform).into_iter().next()
+}
+
+/// Every such title: with two Meet windows open (the call, and the tab of the meeting before
+/// or after) the one in front is not always the call's.
+pub fn call_window_titles(platform: Platform) -> Vec<String> {
+    let titles: Vec<String> = match platform {
         Platform::Teams => ax_util::pids_for_bundle(TEAMS_BUNDLE)
             .into_iter()
             .filter_map(crate::teams::ax::call_window)
             .filter_map(|w| ax_util::string_attr(&w, "AXTitle"))
-            .find(|t| platform::meeting_title(Platform::Teams, t).is_some()),
-        Platform::Meet => meet_window_title().filter(|t| platform::meeting_title(Platform::Meet, t).is_some()),
-        Platform::Zoom => None,
-    }
+            .collect(),
+        Platform::Meet => {
+            platform::browser_bundles().iter().flat_map(|b| window_titles(b)).filter(|t| platform::is_meet_window(t)).collect()
+        }
+        Platform::Zoom => Vec::new(),
+    };
+    titles.into_iter().filter(|t| platform::meeting_title(platform, t).is_some()).collect()
 }
 
 /// Meeting title for the platform, read when a session starts (walks the Teams tree, not cheap).
