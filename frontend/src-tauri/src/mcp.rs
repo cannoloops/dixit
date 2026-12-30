@@ -167,6 +167,10 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
     let Ok(req) = serde_json::from_slice::<Value>(body) else {
         return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}));
     };
+    if req.is_array() {
+        // Batches left the protocol in 2025-06-18; answered with nothing, the client waited for good.
+        return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Batch requests are not supported: send one request per POST"}}));
+    }
     let id = req.get("id")?.clone();
     let result = match req["method"].as_str().unwrap_or("") {
         "initialize" => Ok(json!({
@@ -461,6 +465,9 @@ mod tests {
         assert!(missing.contains(r#""isError":true"#) && missing.contains("does not exist"), "{missing}");
         let status = post(addr, "", r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"transcription_status","arguments":{}}}"#).await;
         assert!(status.contains("No file transcribed"), "{status}");
+
+        let batch = post(addr, "", r#"[{"jsonrpc":"2.0","id":9,"method":"ping"}]"#).await;
+        assert!(batch.starts_with("HTTP/1.1 200") && batch.contains("-32600") && batch.contains("Batch requests are not supported"), "{batch}");
 
         let web = post(addr, "Origin: http://evil.example\r\n", r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#).await;
         assert!(web.starts_with("HTTP/1.1 403"), "{web}");
