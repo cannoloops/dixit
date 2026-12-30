@@ -391,8 +391,15 @@ export default function PageContent({
                 <MeetingTypePicker
                   meetingId={meeting.id}
                   refreshKey={summaryGeneration.summaryStatus}
-                  onChanged={() => {
-                    guardOverwrite(() => {
+                  onPick={(save) => {
+                    // The automatic summary is still waiting for the final transcript: generating
+                    // now would summarise the live one. It reads the saved type when it starts.
+                    if (autoJob && autoJob.phase !== 'generating') {
+                      void save().then((saved) => saved && toast.info(t('typeForAutoSummary')));
+                      return;
+                    }
+                    guardOverwrite(async () => {
+                      if (!(await save())) return;
                       templates.setSelectedTemplate('auto');
                       void summaryGeneration.handleGenerateSummary(customPrompt, 'auto');
                     });
