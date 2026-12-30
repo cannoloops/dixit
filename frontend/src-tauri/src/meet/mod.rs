@@ -52,7 +52,7 @@ fn run_session(session: u64) {
                 Ok(ax::Switched::AlreadyOn) => log::info!("Meet captions already on"),
                 Err(e) => log::warn!("Meet captions not switched on (try {}): {e:#}", switch.tries + 1),
             }
-            switch.record(now, result.is_ok());
+            switch.record(now, result.is_ok(), counted(&result));
         }
         if let (true, Some(names)) = (switch.done, names) {
             if language.due(now) {
@@ -62,7 +62,7 @@ fn run_session(session: u64) {
                     Ok(ax::LanguageSet::AlreadySet) => log::info!("Meet meeting language already {}", names[0]),
                     Err(e) => log::warn!("Meet meeting language not set (try {}): {e:#}", language.tries + 1),
                 }
-                language.record(now, result.is_ok());
+                language.record(now, result.is_ok(), counted(&result));
             }
         }
         let lines = reader.read();
@@ -87,13 +87,21 @@ struct CaptionsSwitch {
 const MAX_TRIES: u32 = 10;
 const RETRY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// A try counts unless it failed because no Meet tab was in front.
+fn counted<T>(result: &anyhow::Result<T>) -> bool {
+    !matches!(result, Err(e) if e.to_string() == ax::NO_MEET_TAB)
+}
+
 impl CaptionsSwitch {
     fn due(&self, now: std::time::Instant) -> bool {
         !self.done && self.tries < MAX_TRIES && self.last.map_or(true, |t| now.saturating_duration_since(t) >= RETRY_EVERY)
     }
 
-    fn record(&mut self, now: std::time::Instant, ok: bool) {
-        self.tries += 1;
+    /// `counted` false: the Meet tab was not in front, the try walked nothing and is free.
+    /// Ten counted tries went by in five minutes of another tab in front, and the call then
+    /// had neither captions nor names.
+    fn record(&mut self, now: std::time::Instant, ok: bool, counted: bool) {
+        self.tries += counted as u32;
         self.last = Some(now);
         self.done |= ok;
     }
@@ -109,7 +117,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = CaptionsSwitch::default();
         assert!(s.due(t0));
-        s.record(t0, true);
+        s.record(t0, true, true);
         // The user turning them off later must not see them come back.
         assert!(!s.due(t0 + RETRY_EVERY * 5));
     }
@@ -118,14 +126,30 @@ mod tests {
     fn a_missing_button_is_retried_a_few_times_spaced_out() {
         let t0 = Instant::now();
         let mut s = CaptionsSwitch::default();
-        s.record(t0, false);
+        s.record(t0, false, true);
         assert!(!s.due(t0 + Duration::from_secs(5)));
         let mut t = t0;
         for _ in 1..MAX_TRIES {
             t += RETRY_EVERY;
             assert!(s.due(t));
-            s.record(t, false);
+            s.record(t, false, true);
         }
         assert!(!s.due(t + RETRY_EVERY * 10));
+    }
+
+    #[test]
+    fn tries_with_the_meet_tab_behind_are_not_counted() {
+        let t0 = Instant::now();
+        let mut s = CaptionsSwitch::default();
+        let mut t = t0;
+        for _ in 0..MAX_TRIES * 3 {
+            s.record(t, false, false); // twenty minutes on another tab
+            t += RETRY_EVERY;
+        }
+        assert!(s.due(t), "back on the Meet tab: still tried");
+        s.record(t, true, true);
+        assert!(!s.due(t + RETRY_EVERY));
+        assert!(!counted(&Err::<(), _>(anyhow::anyhow!(ax::NO_MEET_TAB))));
+        assert!(counted(&Err::<(), _>(anyhow::anyhow!("Meet captions panel button not found"))) && counted(&Ok(())));
     }
 }

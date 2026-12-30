@@ -103,10 +103,11 @@ impl NativeState {
         owned
     }
 
+    /// The caption thread of `session` is over. The owner stays: on a manual stop this runs a
+    /// second before the autopilot asks to stop the transcription, which then found nothing to
+    /// stop and left it running, visible to everyone. Session ids are never reused, so an owner
+    /// left behind by a call that ended on its own matches no later session.
     pub fn session_ended(&mut self, session: u64) {
-        if self.owner == Some(session) {
-            self.owner = None;
-        }
         if self.requested == Some(session) {
             self.requested = None;
         }
@@ -395,6 +396,15 @@ mod tests {
         n.started_by(2);
         n.session_ended(1); // late cleanup of an old session must not clear the new owner
         assert!(n.take_if_owned(2));
+    }
+
+    #[test]
+    fn a_manual_stop_still_stops_the_transcription_it_started() {
+        let mut n = NativeState::default();
+        n.started_by(1);
+        n.session_ended(1); // the caption thread sees the recording stop first
+        assert!(n.take_if_owned(1), "the autopilot, a second later, still has it to stop");
+        assert!(!n.take_if_owned(1));
     }
 
     #[test]

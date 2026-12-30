@@ -257,9 +257,40 @@ pub struct AudioRecoveryStatus {
 }
 
 /// Recover audio from checkpoint files
-/// This is called by the transcript recovery system to merge audio chunks after a crash
+/// This is called by the transcript recovery system to merge audio chunks after a crash.
+/// A recovered recording then gets what every stopped one gets: once the frontend has saved its
+/// meeting, the final pass, the speakers and the summary.
 #[tauri::command]
-pub async fn recover_audio_from_checkpoints(
+pub async fn recover_audio_from_checkpoints<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    meeting_folder: String,
+    sample_rate: u32,
+) -> Result<AudioRecoveryStatus, String> {
+    let recovered = recover_audio(meeting_folder.clone(), sample_rate).await?;
+    if recovered.status == "success" {
+        let folder = PathBuf::from(meeting_folder);
+        mark_recovered(&folder);
+        crate::speakers::finish_recovered(&app, folder);
+    }
+    Ok(recovered)
+}
+
+/// The recording in `folder` crashed and its audio has just been put together: from "recording"
+/// (which the resume at startup leaves alone, the audio may be cut) to a stopped meeting with
+/// its post-call work to do.
+fn mark_recovered(folder: &Path) {
+    let path = folder.join("metadata.json");
+    let mut metadata: serde_json::Value =
+        std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    metadata["status"] = "completed".into();
+    metadata["completed_at"] = chrono::Utc::now().to_rfc3339().into();
+    if let Err(e) = crate::speakers::write_atomic(&path, metadata.to_string()) {
+        warn!("Recovered meeting {} not marked completed: {e}", folder.display());
+    }
+    crate::speakers::mark_post_call(folder);
+}
+
+async fn recover_audio(
     meeting_folder: String,
     _sample_rate: u32
 ) -> Result<AudioRecoveryStatus, String> {
@@ -520,11 +551,24 @@ mod tests {
         let mut saver = IncrementalAudioSaver::new(meeting_folder.clone(), 48000).unwrap();
         add_half_seconds(&mut saver, 60); // 30s: one checkpoint on disk, as after a crash
 
-        let status = recover_audio_from_checkpoints(meeting_folder.to_string_lossy().into_owned(), 48000)
+        let status = recover_audio(meeting_folder.to_string_lossy().into_owned(), 48000)
             .await
             .unwrap();
         assert_eq!(status.status, "success", "{}", status.message);
         assert!(meeting_folder.join("audio.mp4").exists());
+    }
+
+    #[test]
+    fn a_recovered_recording_becomes_a_stopped_meeting_with_its_post_call_work_to_do() {
+        let folder = tempdir().unwrap();
+        std::fs::write(folder.path().join("metadata.json"), r#"{"status":"recording","meeting_name":"SAL"}"#).unwrap();
+        mark_recovered(folder.path());
+        let metadata: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(folder.path().join("metadata.json")).unwrap()).unwrap();
+        assert_eq!(metadata["status"], "completed");
+        assert_eq!(metadata["meeting_name"], "SAL", "the rest of the metadata is kept");
+        assert!(metadata["completed_at"].is_string());
+        assert!(folder.path().join(".post-call").exists(), "the next start resumes it if Dixit closes again");
     }
 
     #[tokio::test]
