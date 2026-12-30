@@ -1,12 +1,12 @@
 # Guida di Dixit
 
-Dixit registra, trascrive e riassume le riunioni sul tuo Mac. Nessun dato esce dal computer.
+Dixit registra, trascrive e riassume le riunioni sul tuo Mac. Con la configurazione di base audio, trascrizioni, note e riassunti restano sul tuo computer: la rete serve per scaricare i modelli e gli aggiornamenti. Solo se in modalità esperto scegli un provider cloud per il riassunto, il testo della riunione va a quel servizio.
 
 ## Requisiti
 
 - Mac con Apple Silicon (M1 o successivo)
 - macOS 14.4 o superiore
-- almeno 16 GB di RAM e circa 10 GB liberi
+- circa 10 GB liberi; la RAM del Mac decide il livello dei modelli (vedi «Livello dei modelli»)
 
 ## Installazione
 
@@ -31,18 +31,18 @@ In alternativa, dal Terminale, dopo aver copiato Dixit in Applicazioni:
 xattr -dr com.apple.quarantine /Applications/Dixit.app
 ```
 
-Va fatto una volta sola: gli aggiornamenti successivi arrivano da soli.
+Va fatto una volta sola: gli aggiornamenti successivi li installi da dentro Dixit.
 
 ## Primo avvio
 
-1. Dixit scarica i modelli del livello adatto al tuo Mac (vedi «Livello dei modelli» più sotto): da circa 6,5 GB per il livello Base a circa 9 GB per l'Alto. Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Scarica i modelli** e mostra velocità e tempo che manca. Se il download si interrompe, o se esci con **Esci da Dixit**, al prossimo avvio riparte da dove era arrivato.
+1. Dixit scarica i modelli del livello adatto al tuo Mac (vedi «Livello dei modelli» più sotto): da circa 6,5 GB per il livello Base a circa 9 GB per l'Alto. Li prende da Hugging Face, con verifica dell'integrità. Parte quando premi **Inizia download** e mostra velocità e tempo che manca; con **Più tardi** Dixit si chiude. Se il download si interrompe o chiudi Dixit, al prossimo avvio riparte da solo da dove era arrivato.
 2. Poi chiede tre permessi di macOS:
    - **Microfono:** per la tua voce;
    - **Registrazione schermo e audio di sistema:** per l'audio degli altri partecipanti;
-   - **Accessibilità:** per leggere i nomi dei partecipanti da Teams.
+   - **Accessibilità:** per riconoscere l'inizio di una call e leggere i nomi da Teams e Meet.
 3. In Teams imposta la lingua parlata su italiano.
 
-Se un permesso è stato negato, attivalo da **Impostazioni di Sistema › Privacy e sicurezza** e riavvia Dixit.
+Se un permesso è stato negato, attivalo da **Impostazioni di Sistema › Privacy e sicurezza** e torna in Dixit. Se la registrazione ancora non parte, riavvia Dixit.
 
 
 ## Livello dei modelli
@@ -60,25 +60,49 @@ Il live e il riassunto sono uguali per tutti i livelli. Accanto al livello adatt
 Se il livello che usi non è quello consigliato, all'avvio Dixit te lo propone una sola volta: **Passa a …** cambia livello, **Tieni …** lascia tutto com'è. Puoi cambiare idea quando vuoi dalle Impostazioni.
 ## Registrare una riunione
 
-- **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra un banner con **Annulla**. Si ferma quando la call finisce.
-- **A mano:** avvia e ferma la registrazione dalla finestra di Dixit.
-- Mentre registri vedi la trascrizione live e i nomi dei parlanti (da Teams, oppure dalle voci già riconosciute).
+- **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra per 20 secondi un banner con **Annulla**. Si ferma quando la call finisce. La riunione prende il titolo della call, quando Dixit riesce a leggerlo.
+- **A mano:** avvia e ferma la registrazione dalla finestra di Dixit o dal menu dell'icona. Se la avvii durante una call, Dixit la collega alla call e si ferma da solo quando finisce. Fuori da una call la nuova registrazione si chiama «Riunione».
+- Mentre registri vedi la trascrizione live. I nomi dei parlanti arrivano a fine riunione.
 - **Google Meet nel browser:** per avere i nomi dei parlanti Dixit accende i sottotitoli di Meet a inizio call. Li vedi solo tu, non gli altri. Se li spegni, Dixit non li riaccende.
 - **Muto su Teams:** quando sei in muto nella call, Dixit non registra né trascrive la tua voce, e accanto al tempo di registrazione compare «Microfono in muto». Su Zoom e Meet il microfono viene registrato anche in muto.
 
+### Pausa e menu dell'icona
+
+L'icona di Dixit nella barra dei menu ha i comandi principali: **Avvia registrazione**, **Metti in pausa** e **Riprendi registrazione**, **Interrompi e salva**, **Annulla registrazione**, **Apri Dixit**, **Impostazioni…**, **Controlla aggiornamenti…** ed **Esci da Dixit**. In pausa Dixit non registra.
+
+- **Annulla registrazione** butta la riunione in corso: la sua cartella va nel Cestino, da cui la puoi recuperare.
+- Chiudere la finestra non chiude Dixit. Se esci (**Cmd+Q** o **Esci da Dixit**) mentre registri, Dixit prima ferma e salva, poi si chiude.
+- Se l'audio non si riesce a salvare (per esempio a disco pieno) Dixit ti avvisa: controlla lo spazio libero.
+- Se Dixit si chiude per un problema durante una registrazione, al riavvio propone di recuperarla.
+
 ## Note durante la call
 
-Scrivi nel campo note e premi **Invio**: la nota resta agganciata all'istante esatto, compare dentro la trascrizione e aiuta il riassunto. Le note si modificano e si eliminano dalla vista della riunione.
+Scrivi nel campo note e premi **Invio**: la nota resta agganciata al punto della trascrizione in cui l'hai scritta, anche se hai messo in pausa; compare dentro la trascrizione e aiuta il riassunto. Le note si modificano e si eliminano dalla vista della riunione.
 
 ## A fine call
 
 1. Dixit rifà la trascrizione con un modello più preciso e attribuisce le battute ai parlanti.
 2. Riconosce il tipo di riunione (SAL, analisi, mix o altro) e scrive il riassunto adatto.
-3. Se il tipo è sbagliato, cambialo nella vista della riunione: il riassunto si rigenera.
+3. Se il tipo è sbagliato, cambialo nella vista della riunione: il riassunto si rigenera. Se il riassunto automatico non è ancora pronto, userà il tipo che hai scelto. Se avevi modificato il riassunto, Dixit chiede conferma prima di sostituirlo.
 
-Finché il riassunto non è pronto, la barra a sinistra mostra «Riassunti in corso» con la fase di ognuno, compresa la percentuale della trascrizione definitiva. La X sulla riga ferma il riassunto. Se è automatico e non è ancora partito, lo annulla solo per quella riunione: la trascrizione e i parlanti vanno avanti, e il riassunto lo generi quando vuoi.
+Finché il riassunto non è pronto, la barra a sinistra mostra «Riassunti in corso» con la fase di ognuno, compresa la percentuale della trascrizione definitiva. La X sulla riga ferma il riassunto. Se è automatico e non è ancora partito, lo annulla solo per quella riunione: la trascrizione e i parlanti vanno avanti, e il riassunto lo generi quando vuoi. Quando resta solo la trascrizione definitiva, la barra mostra «Trascrizione in corso».
 
-Per dare un nome a un «Parlante X», rinominalo nel pannello dei parlanti: Dixit ricorderà la voce nelle riunioni successive.
+Puoi correggere il riassunto direttamente nella riunione: le modifiche si salvano mentre scrivi.
+
+Per dare un nome a un «Parlante X», rinominalo nel pannello dei parlanti: nelle riunioni successive Dixit prova a riconoscere quella voce, e usa il nome solo quando è abbastanza sicuro.
+
+## Ritrovare e gestire le riunioni
+
+- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli e nel testo delle trascrizioni. Non cerca nelle note e nei riassunti.
+- **Rinomina:** usa la matita sulla riga nella barra a sinistra, oppure clicca il titolo nella riunione. La cartella sul disco conserva il nome di prima.
+- **Eliminare:** prima di eliminare note, modelli o registrazioni da recuperare, Dixit chiede conferma.
+
+## Importa audio e Ritrascrivi
+
+Sono funzioni beta, accese di default: le trovi in **Impostazioni › Beta**.
+
+- **Importa audio:** premi **Importa audio** nella barra a sinistra, oppure trascina il file nella finestra. Dixit crea una nuova riunione con la sua trascrizione. Accetta file audio e video (per esempio m4a, mp3, wav, mp4).
+- **Ritrascrivi:** nella riunione premi **Ritrascrivi** per rifare la trascrizione con un'altra lingua o un altro modello. Serve l'audio salvato. Se è già in corso un'altra trascrizione, si mette in coda; puoi annullarla.
 
 ## Collegare un agente
 
@@ -92,7 +116,9 @@ Il server risponde solo dal tuo Mac; quello che l'agente fa poi con il testo dip
 
 ## Dove trovo i file
 
-Ogni riunione ha una cartella in `~/Documents/Dixit/<AAAA-MM-GG HH.MM Titolo>/` con l'audio, la trascrizione in Markdown con le tue note, il riassunto e i metadati.
+Ogni riunione ha una cartella in `~/Documents/Dixit/<AAAA-MM-GG HH.MM Titolo>/` con l'audio, la trascrizione in Markdown con le tue note e i file che servono a Dixit. Il riassunto resta dentro Dixit: per portarlo altrove usa **Copia**.
+
+In **Impostazioni › Registrazioni** l'opzione **Salva le registrazioni audio** è accesa. Se la spegni Dixit non conserva l'audio: non potrai riascoltare né ritrascrivere quelle riunioni.
 
 Per eliminare più riunioni insieme selezionale nella barra laterale con **Cmd+clic** (una alla volta) o **Maiusc+clic** (un intervallo), poi premi il cestino accanto a «N selezionate»; **Esc** annulla la selezione. Alla conferma, la casella «Sposta nel Cestino anche la cartella» (attiva di default) sposta anche le cartelle nel Cestino di macOS, da cui si possono recuperare.
 
@@ -105,4 +131,4 @@ L'audio è la parte che pesa: circa 30 MB per ora di riunione. Quanto occupano l
 
 ## Aggiornamenti
 
-Dixit si aggiorna da solo; riunioni, impostazioni e modelli restano. Prima di aggiornare vedi cosa cambia, e al primo avvio della nuova versione un pannello riassume le novità. Per rivederlo: **Info** (in fondo alla barra laterale) › **Rivedi le novità**; dallo stesso pannello si apre anche la **Guida**. Dopo un aggiornamento macOS può chiedere di nuovo i permessi.
+Dixit cerca da solo gli aggiornamenti e ti avvisa; riunioni, impostazioni e modelli restano. Per installarne uno premi **Dettagli**, leggi cosa cambia e scegli **Scarica e installa**: Dixit si riavvia. L'installazione aspetta che registrazione e trascrizione siano finite. Puoi anche cercarlo a mano con **Controlla aggiornamenti…** dal menu dell'icona. Al primo avvio della nuova versione un pannello riassume le novità. Per rivederlo: **Info** (in fondo alla barra laterale) › **Rivedi le novità**; dallo stesso pannello si apre anche la **Guida**. Dopo un aggiornamento macOS può chiedere di nuovo i permessi; se i nomi o l'avvio automatico non funzionano più, togli e riaggiungi Dixit in **Impostazioni di Sistema › Privacy e sicurezza › Accessibilità**.
