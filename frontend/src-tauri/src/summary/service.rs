@@ -791,7 +791,7 @@ pub(crate) const BUILTIN_PROMPT_RESERVE: usize = 2500;
 /// chunks. The context also holds the prompt and the answer (`DEFAULT_MAX_TOKENS`): with only 300
 /// tokens kept, a transcript just under the limit left the answer about 3000 tokens instead of 4096
 /// (92,000 characters of a real Italian call are 27,650 Gemma 4 tokens, measured with llama-helper).
-fn builtin_token_threshold(context_size: usize) -> usize {
+pub(crate) fn builtin_token_threshold(context_size: usize) -> usize {
     context_size.saturating_sub(BUILTIN_PROMPT_RESERVE + crate::summary::summary_engine::models::DEFAULT_MAX_TOKENS as usize)
 }
 
@@ -931,6 +931,7 @@ mod tests {
             description_it: None,
             sections: vec![crate::summary::templates::TemplateSection {
                 title: section_title.to_string(),
+                title_it: None,
                 instruction: "Summarize this section".to_string(),
                 format: "paragraph".to_string(),
                 item_format: None,

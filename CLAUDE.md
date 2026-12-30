@@ -38,7 +38,7 @@ La configurazione di default è quella di Vito e non va cambiata senza motivo. I
 | Ricerca semantica | EmbeddingGemma 300M (ONNX, `ort`) | `embedding/embeddinggemma-300m/` |
 
 - **Dove li cerca l'app:** nella cartella modelli dei dati utente (`~/Library/Application Support/com.vitomanuguerra.trascrivi/models/`), poi nel pacchetto se ce n'è uno vecchio che li include (`src-tauri/src/bundled_models.rs`).
-- **Download al primo avvio:** `src-tauri/src/base_models.rs` elenca i file con revisione Hugging Face fissata, dimensione e SHA-256; riprende i `.part` interrotti. Per cambiare un modello di default aggiorna lì URL, dimensione e hash. Prova di rete: `cargo test --lib base_models_download_real -- --ignored`.
+- **Download al primo avvio:** `src-tauri/src/base_models.rs` elenca i file con revisione Hugging Face fissata, dimensione e SHA-256; riprende i `.part` interrotti. Prima di scaricare (e prima di un cambio di livello) controlla lo spazio libero e dice quanto liberarne; `base_models_state` dà al frontend byte mancanti, byte già scaricati nei `.part` e spazio libero. Per cambiare un modello di default aggiorna lì URL, dimensione e hash. Prova di rete: `cargo test --lib base_models_download_real -- --ignored`.
 - **Livelli (`base_models::Tier`):** Base (large-v3-turbo-q5_0), Medio (large-v3-turbo), Alto (large-v3); cambiano solo il Whisper della definitiva. `recommended_tier()` vale Alto con chip M2 o successivo Pro/Max/Ultra e almeno 24 GB di RAM, Medio da 16 GB, Base sotto. Il primo avvio scarica il livello consigliato; chi ha già un Whisper di un livello lo tiene. Impostazioni › Trascrizione (`ModelTier.tsx`) cambia livello (`model_tier_set`, che poi cancella i file Whisper degli altri livelli); `ModelTierPrompt` lo propone una volta per Mac se il livello in uso non è il consigliato. Il riassunto è uguale per tutti i livelli finché `bench_summary_model` su un M3 o un M1 Pro non dirà il contrario.
 - **Perché Gemma 4 E4B:** confronto in `docs/confronto-modelli-riassunto.md`. Gemma 4 26B-A4B è migliore ma pesa 16 GB e usa circa 24 GB di RAM: è un'opzione esperto da scaricare, non il default. Qwen 3.5 4B è sconsigliato (inventa dati).
 - Gemma 4 a volte apre la risposta con un canale di pensiero vuoto: il client lo toglie (`strip_gemma4_thought`).
@@ -51,7 +51,7 @@ La configurazione di default è quella di Vito e non va cambiata senza motivo. I
 4. Il tipo si salva in `meetings.meeting_type` e `meeting_type_reason`; nella vista riunione si cambia a mano e il riassunto si rigenera.
 5. Le note dell'utente entrano nel prompt come `<user_notes>` (`[mm:ss] testo`) e pesano come segnale forte.
 
-Regole dei template: nomi, date e cifre non presenti nella trascrizione diventano «Non indicato», le sezioni vuote «Non emerso». Le etichette generiche di diarizzazione («Parlante A», «Altri») non arrivano all'LLM.
+Regole dei template: nomi, date e cifre non presenti nella trascrizione diventano «Non indicato», le sezioni vuote «Non emerso». I titoli delle sezioni in italiano sono fissi nel template (`title_it`): l'LLM li traduce solo per le altre lingue. Le etichette generiche di diarizzazione («Parlante A», «Altri») non arrivano all'LLM.
 
 **Concorrenza:** il riassunto automatico parte una sola volta per riunione. Mentre aspetta, al posto di Genera mostra «Riassunto automatico in arrivo» con la fase (in coda, trascrizione definitiva con la percentuale reale, parlanti) e una X che lo annulla solo per quella riunione: large-v3 e parlanti vanno avanti. La sidebar elenca in «Riassunti in corso» quelli automatici e manuali, ognuno con la sua fase e una X per fermarlo (`api_summaries_in_progress`, `api_cancel_auto_summary`). Le generazioni sul motore interno passano una alla volta (`GENERATION_TURN` in `summary_engine/client.rs`): un annullamento spegne il sidecar e la richiesta successiva lo rilancia.
 
@@ -70,10 +70,10 @@ Server `dixit`, HTTP streamable su `http://127.0.0.1:7337/mcp`. Tutti i tool son
 |---|---|
 | `live_transcript` | La trascrizione della registrazione in corso |
 | `list_meetings` | Riunioni, più recenti prima: filtri `from`, `to`, `updated_since` (ingest incrementale), `limit`, `offset` |
-| `get_meeting` | Metadati, tipo di call, partecipanti, riassunto, note, trascrizione. `format: json\|markdown` (pronto per una wiki), `include_notes`, `include_transcript`, `transcript_offset`/`transcript_limit` (pagine di circa 18k caratteri) |
+| `get_meeting` | Metadati, tipo di call, partecipanti, riassunto, note, trascrizione. `format: json\|markdown` (pronto per una wiki), `include_notes`, `include_transcript`, `transcript_offset`/`transcript_limit` (pagine di circa 18k caratteri; in markdown intestazione e riassunto solo nella prima pagina) |
 | `transcribe_file` | Trascrive un file audio o video del Mac (`path` assoluto, `title`, `language`) in una nuova riunione, con Whisper large-v3 e poi il riassunto automatico. Gira in background, un file alla volta; niente parlanti (una sola traccia mixata) |
 | `transcription_status` | Stato dell'ultimo `transcribe_file`: `running` con fase e percentuale, `done` con `meeting_id`, `failed` con l'errore |
-| `search_transcripts` | `mode: classic` (SQLite FTS5), `smart` (embedding, nessun LLM), `hybrid` (fusione RRF, default). Cerca anche in note e riassunti |
+| `search_transcripts` | `mode: classic` (SQLite FTS5), `smart` (embedding, nessun LLM), `hybrid` (fusione RRF, default). Cerca anche in note e riassunti. Ogni risultato porta `transcript_offset`, la riga da cui leggere con `get_meeting` |
 
 Le Impostazioni › Automazione › Agenti mostrano comando o configurazione per Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI, Cursor, VS Code e un client generico (`CLIENTS` in `AutopilotSettings.tsx`). Le date senza fuso orario sono ora locale. I vettori stanno in SQLite e il confronto è a forza bruta: basta fino a migliaia di riunioni, poi sqlite-vec. Per provarli con un client vero:
 

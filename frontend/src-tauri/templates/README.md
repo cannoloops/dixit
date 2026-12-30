@@ -20,9 +20,11 @@ General-purpose meeting notes template focusing on key outcomes and actions.
 
 **Sections:**
 - Summary
-- Key Decisions
+- Participants
+- Topics Discussed
+- Decisions
 - Action Items
-- Discussion Highlights
+- Open Points
 
 ### 3. `project_sync.json`, `retrospective.json`, `sales_marketing_client_call.json`
 Project status sync, Agile retrospective and client/sales call. Never picked automatically:

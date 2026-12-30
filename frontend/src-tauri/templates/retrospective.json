@@ -6,40 +6,47 @@
   "sections": [
     {
       "title": "Sprint",
+      "title_it": "Sprint",
       "instruction": "Sprint name/number and date range only if stated, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendance",
-      "instruction": "Names of the participants as they appear in the transcript",
+      "title_it": "Partecipanti",
+      "instruction": "Names of the participants as they appear in the transcript; generic labels such as 'Speaker A' are not names",
       "format": "list"
     },
     {
       "title": "Start Doing",
-      "instruction": "Actions or experiments to start next sprint",
+      "title_it": "Da iniziare",
+      "instruction": "Actions or experiments proposed for the next sprint; proposer only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Idea** | **Proposer** |\n| --- | --- |"
     },
     {
       "title": "Stop Doing",
-      "instruction": "Practices to stop",
+      "title_it": "Da smettere",
+      "instruction": "Practices the team said to stop; reason only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Practice** | **Reason** |\n| --- | --- |"
     },
     {
       "title": "Continue Doing",
-      "instruction": "Practices to continue",
+      "title_it": "Da continuare",
+      "instruction": "Practices the team said to continue",
       "format": "list",
       "item_format": "| **Practice** | **Notes** |\n| --- | --- |"
     },
     {
       "title": "Action Items",
-      "instruction": "Concrete experiments with owners, due date and success metric; any field not stated is 'Not stated'",
+      "title_it": "Azioni",
+      "instruction": "Concrete experiments agreed; owner, due date and success metric only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Owner** | **Task** | **Due Date** | **Success Metric** |\n| --- | --- | --- | --- |"
     },
     {
       "title": "Notes & Votes",
+      "title_it": "Note e voti",
       "instruction": "Summary of the discussion and top-voted items if votes were taken",
       "format": "paragraph"
     }

@@ -6,32 +6,38 @@
   "sections": [
     {
       "title": "Summary",
+      "title_it": "Riepilogo",
       "instruction": "3-5 sentences: why the meeting took place, the main topics and the outcome",
       "format": "paragraph"
     },
     {
       "title": "Participants",
+      "title_it": "Partecipanti",
       "instruction": "Real names of the people who took part, from the speaker names or from people addressed by name. Never list generic labels such as 'Speaker A' or 'Parlante B': if there are unnamed speakers, end with one item 'Other unnamed speakers'. If no real name appears, write 'Not stated'",
       "format": "list"
     },
     {
       "title": "Topics Discussed",
+      "title_it": "Argomenti discussi",
       "instruction": "One bullet per topic: a bold short title followed by 1-3 sentences on what was said and the positions that emerged",
       "format": "list"
     },
     {
       "title": "Decisions",
+      "title_it": "Decisioni",
       "instruction": "Only points on which the participants explicitly agreed. Proposals or ideas still to evaluate are not decisions",
       "format": "list"
     },
     {
       "title": "Action Items",
+      "title_it": "Azioni",
       "instruction": "Every task someone took on. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
     },
     {
       "title": "Open Points",
+      "title_it": "Punti aperti",
       "instruction": "Questions left unanswered and topics postponed",
       "format": "list"
     }

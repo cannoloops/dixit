@@ -5,20 +5,32 @@ set -euo pipefail
 
 VERSION="${1:?usage: scripts/release.sh <version> [--dry-run]}"
 DRY_RUN=false
-[[ "${2:-}" == "--dry-run" ]] && DRY_RUN=true
+case "${2:-}" in
+  "") ;;
+  --dry-run) DRY_RUN=true ;;
+  # Un refuso («--dryrun») pubblicava davvero.
+  *) echo "Argomento sconosciuto: $2 (usage: scripts/release.sh <version> [--dry-run])"; exit 1 ;;
+esac
+[[ $# -le 2 ]] || { echo "Troppi argomenti (usage: scripts/release.sh <version> [--dry-run])"; exit 1; }
 RELEASES_REPO="cannoloops/dixit"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KEY="$HOME/.tauri/trascrivi.key"
 TRIPLE="aarch64-apple-darwin"
 
 # Ogni release ha il suo changelog breve in testa a docs/release-notes.md («**Novità in <versione>**»).
-grep -q "Novità in $VERSION\*\*" "$ROOT/docs/release-notes.md" || { echo "Manca il changelog di $VERSION in docs/release-notes.md"; exit 1; }
+# La riga intera, come la cerca più sotto chi scrive latest.json.
+grep -qxF "**Novità in $VERSION**" "$ROOT/docs/release-notes.md" || { echo "Manca il changelog di $VERSION in docs/release-notes.md"; exit 1; }
 [[ -f "$KEY" ]] || { echo "Chiave updater mancante: $KEY"; exit 1; }
 # La release finisce in un commit su develop e in un merge in main: si parte da develop pulito (changelog a parte).
 if ! $DRY_RUN; then
   [[ "$(git -C "$ROOT" branch --show-current)" == develop ]] || { echo "Lancia la release da develop"; exit 1; }
   [[ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- . ':!docs/release-notes.md')" ]] \
     || { echo "Ci sono modifiche non committate oltre al changelog"; exit 1; }
+  # Prima di toccare main: senza gh, o con il tag già pubblicato, ci si fermava a push fatto.
+  gh auth status >/dev/null 2>&1 || { echo "gh non è autenticato: gh auth login"; exit 1; }
+  if gh release view "v$VERSION" --repo "$RELEASES_REPO" >/dev/null 2>&1; then
+    echo "La release v$VERSION esiste già su $RELEASES_REPO"; exit 1
+  fi
 fi
 export TAURI_SIGNING_PRIVATE_KEY="$(cat "$KEY")"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
@@ -26,8 +38,27 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 # Developer ID + APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID: firmata e notarizzata.
 # Altrimenti firma con APPLE_SIGNING_IDENTITY (es. «Dixit Local Signing») o ad hoc, senza notarizzazione.
 SIGNING_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+if [[ "$SIGNING_IDENTITY" == "-" ]]; then
+  echo "ATTENZIONE: APPLE_SIGNING_IDENTITY non è impostata, firma ad hoc."
+  echo "  Chi aggiorna dovrà togliere e riaggiungere Dixit in Accessibilità. Per evitarlo:"
+  echo "  APPLE_SIGNING_IDENTITY=\"Dixit Local Signing\" scripts/release.sh $*"
+fi
 [[ -n "${APPLE_ID:-}" ]] || echo "Nessun APPLE_ID: release non notarizzata"
 $DRY_RUN && unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+
+# La versione si scrive nei file prima della build: se la build fallisce, o in --dry-run, tornano
+# com'erano (altrimenti il rilascio successivo trovava «modifiche non committate»).
+VERSION_FILES=(frontend/src-tauri/tauri.conf.json frontend/package.json frontend/src-tauri/Cargo.toml Cargo.lock)
+BACKUP="$(mktemp -d)"
+for f in "${VERSION_FILES[@]}"; do cp "$ROOT/$f" "$BACKUP/$(basename "$f")"; done
+KEEP_VERSION=false
+restore_version() {
+  if ! $KEEP_VERSION; then
+    for f in "${VERSION_FILES[@]}"; do cp "$BACKUP/$(basename "$f")" "$ROOT/$f"; done
+  fi
+  rm -rf "$BACKUP"
+}
+trap restore_version EXIT
 
 echo "==> Versione $VERSION"
 python3 - "$ROOT" "$VERSION" <<'PY'
@@ -86,6 +117,7 @@ if $DRY_RUN; then
 fi
 
 echo "==> Commit di versione su develop e merge in main"
+KEEP_VERSION=true
 git -C "$ROOT" diff --quiet || git -C "$ROOT" commit -qam "chore: versione $VERSION"
 git -C "$ROOT" checkout -q main
 git -C "$ROOT" pull -q --ff-only origin main

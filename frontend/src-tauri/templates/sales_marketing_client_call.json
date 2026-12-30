@@ -6,39 +6,46 @@
   "sections": [
     {
       "title": "Meeting Metadata",
+      "title_it": "Dati della riunione",
       "instruction": "Date, time, modality and account manager only if stated, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendees",
-      "instruction": "Client and vendor attendees with roles",
+      "title_it": "Partecipanti",
+      "instruction": "Client and vendor attendees as they appear in the transcript; roles only if stated; generic labels such as 'Speaker A' are not names",
       "format": "list"
     },
     {
       "title": "Client Goals & Success Criteria",
-      "instruction": "What the client wants to achieve and how success will be measured",
+      "title_it": "Obiettivi del cliente e criteri di successo",
+      "instruction": "What the client said they want to achieve and how success will be measured, only as stated",
       "format": "paragraph"
     },
     {
       "title": "Agreed Deliverables",
-      "instruction": "Deliverables, owners, and due dates",
+      "title_it": "Consegne concordate",
+      "instruction": "Deliverables agreed in the call; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Deliverable** | **Owner** | **Due Date** |\n| --- | --- | --- |"
     },
     {
       "title": "Commercial Terms Discussed",
+      "title_it": "Condizioni commerciali discusse",
       "instruction": "Pricing, SLAs, payment terms or contract items exactly as discussed; never estimate or round figures",
       "format": "paragraph"
     },
     {
       "title": "Risks & Concerns",
-      "instruction": "Client concerns, blockers, or escalation items",
+      "title_it": "Rischi e dubbi",
+      "instruction": "Client concerns, blockers or escalation items that were raised; impact and owner only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Concern** | **Impact** | **Owner** |\n| --- | --- | --- |"
     },
     {
       "title": "Next Steps",
-      "instruction": "Actions, owners, and due dates",
+      "title_it": "Prossimi passi",
+      "instruction": "Actions agreed; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |"
     }

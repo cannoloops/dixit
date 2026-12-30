@@ -6,35 +6,41 @@
   "sections": [
     {
       "title": "Date",
+      "title_it": "Data",
       "instruction": "Meeting date only if stated in the transcript, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendees",
+      "title_it": "Partecipanti",
       "instruction": "Names of the people present as they appear in the transcript; generic labels such as 'Speaker A' are not names",
       "format": "list"
     },
     {
       "title": "Yesterday",
-      "instruction": "Work each person reported as completed (short bullets)",
+      "title_it": "Ieri",
+      "instruction": "Work each person reported as completed (short bullets); nothing that was not said",
       "format": "list",
       "example_item_format": "| **Owner** | **Completed Work** |\n| --- | --- |"
     },
     {
       "title": "Today",
-      "instruction": "Work each person plans for today (short bullets)",
+      "title_it": "Oggi",
+      "instruction": "Work each person said they plan for today (short bullets); nothing that was not said",
       "format": "list",
       "example_item_format": "| **Owner** | **Planned Work** |\n| --- | --- |"
     },
     {
       "title": "Blockers",
+      "title_it": "Blocchi",
       "instruction": "Impediments raised, with owner and impact only if stated",
       "format": "list",
       "item_format": "| **Owner** | **Blocker** | Impact |\n| --- | --- | --- |"
     },
     {
       "title": "Notes",
-      "instruction": "Announcements or quick notes, if any",
+      "title_it": "Note",
+      "instruction": "Announcements or quick notes that were made; 'Not discussed.' if none",
       "format": "paragraph"
     }
   ]

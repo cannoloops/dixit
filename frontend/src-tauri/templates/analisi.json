@@ -6,38 +6,45 @@
   "sections": [
     {
       "title": "Context",
+      "title_it": "Contesto",
       "instruction": "One paragraph: the goal of the session, the system, process or problem under analysis and the starting situation described in the call",
       "format": "paragraph"
     },
     {
       "title": "Participants",
+      "title_it": "Partecipanti",
       "instruction": "Real names of the people who took part, from the speaker names or from people addressed by name. Never list generic labels such as 'Speaker A' or 'Parlante B': if there are unnamed speakers, end with one item 'Other unnamed speakers'. If no real name appears, write 'Not stated'",
       "format": "list"
     },
     {
       "title": "Topics Discussed",
+      "title_it": "Argomenti discussi",
       "instruction": "One bullet per topic: a bold short title followed by 1-3 sentences on what was explained, the positions that emerged and any example given",
       "format": "list"
     },
     {
       "title": "Requirements and Rules",
+      "title_it": "Requisiti e regole",
       "instruction": "Requirements, business rules and constraints that emerged. Type is one of: Functional, Non-functional, Business rule, Constraint. Source is who stated it, only if clear from the transcript, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Requirement / Rule** | **Type** | **Source** |\n| --- | --- | --- |"
     },
     {
       "title": "Decisions",
+      "title_it": "Decisioni",
       "instruction": "Only design or scope choices on which the participants explicitly agreed. Hypotheses still to verify go in Open Questions",
       "format": "list"
     },
     {
       "title": "Open Questions",
+      "title_it": "Domande aperte",
       "instruction": "Doubts, missing information and points to clarify. 'Who answers' only if stated, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Question** | **Who answers** |\n| --- | --- |"
     },
     {
       "title": "Next Steps",
+      "title_it": "Prossimi passi",
       "instruction": "Agreed follow-ups. 'Who' and 'By when' only if stated in the call, otherwise 'Not stated'",
       "format": "list",
       "item_format": "| **Who** | **What** | **By when** |\n| --- | --- | --- |"
