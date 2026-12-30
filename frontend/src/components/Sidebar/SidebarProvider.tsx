@@ -82,9 +82,19 @@ export const useSidebar = () => {
   return context;
 };
 
+const COLLAPSED_KEY = 'dixit.sidebar.collapsed';
+
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  // Open on the first launch, then as the user left it.
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(COLLAPSED_KEY) === '1') setIsCollapsed(true);
+    } catch {
+      // No storage: it just starts open.
+    }
+  }, []);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
   const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
@@ -152,6 +162,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   const toggleCollapse = () => {
     setIsCollapsed(!isCollapsed);
+    try {
+      localStorage.setItem(COLLAPSED_KEY, isCollapsed ? '0' : '1');
+    } catch {
+      // The choice just isn't remembered.
+    }
   };
 
   // Update current meeting when on home page
