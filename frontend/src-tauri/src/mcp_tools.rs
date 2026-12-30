@@ -390,8 +390,10 @@ async fn search_transcripts(pool: &SqlitePool, args: &Value) -> Result<String, S
     run_search(pool, q, mode, limit, meeting, query_vec).await
 }
 
+/// The search itself, behind the MCP tool and the app's sidebar: the hits, best first, and a
+/// warning when hybrid had to do without the semantic half.
 /// `query_vec` is the embedding of the query, or why there is none (not needed in classic mode).
-async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<String, String> {
+async fn find_hits(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<(Vec<Hit>, Option<String>), String> {
     let mut warning = None;
     let wide = (limit * 3).max(30) as i64; // each list is longer than the final one, so the fusion has material
     let classic = if mode == "smart" { vec![] } else { search::search_classic(pool, q, wide, meeting).await.map_err(db_err)? };
@@ -409,6 +411,54 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
         "smart" => smart.into_iter().take(limit).collect(),
         _ => search::fuse(vec![classic, smart], limit),
     };
+    Ok((hits, warning))
+}
+
+/// Chunks read for the sidebar: every meeting with the words in it, in practice.
+const SIDEBAR_HITS: usize = 200;
+/// With fewer meetings than this the sidebar adds the ones that say it in other words…
+const SIDEBAR_FEW: usize = 5;
+/// …at most this many.
+const SIDEBAR_BY_MEANING: usize = 8;
+
+/// The sidebar's search, on the same path as the `search_transcripts` tool: one hit per meeting,
+/// the best one. It finds words in any order, in notes and summaries too.
+/// The sidebar shows the meetings by date, not by score, and searches at every keystroke, so:
+/// - the meetings that hold the words all come back, and the ones found by meaning only fill in
+///   when the words found few (mixed in by date, dozens of loosely related meetings hide the rest);
+/// - it never waits for the embedding model: until it is in memory the answer is the words only,
+///   and the model loads on the side for the next keystrokes.
+/// ponytail: the meaning half reads every vector (about 0.1 s on 19k chunks, release build
+/// estimate); sqlite-vec when it gets slow to type.
+pub async fn sidebar_search(pool: &SqlitePool, q: &str) -> Result<Vec<Hit>, String> {
+    let q = q.trim();
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let query_vec = if !crate::embedding::is_loaded() {
+        if let Some(dir) = search::model_dir() {
+            tokio::task::spawn_blocking(move || crate::embedding::with_embedder(&dir, |_| Ok(())));
+        }
+        None
+    } else {
+        embed_query(q).await.ok()
+    };
+    sidebar_hits(pool, q, query_vec).await
+}
+
+async fn sidebar_hits(pool: &SqlitePool, q: &str, query_vec: Option<Vec<f32>>) -> Result<Vec<Hit>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let (mut hits, _) = find_hits(pool, q, "classic", SIDEBAR_HITS, None, Err(String::new())).await?;
+    hits.retain(|h| seen.insert(h.meeting_id.clone()));
+    if let Some(v) = query_vec.filter(|_| hits.len() < SIDEBAR_FEW) {
+        let (by_meaning, _) = find_hits(pool, q, "smart", SIDEBAR_BY_MEANING * 3, None, Ok(v)).await?;
+        hits.extend(by_meaning.into_iter().filter(|h| seen.insert(h.meeting_id.clone())).take(SIDEBAR_BY_MEANING));
+    }
+    Ok(hits)
+}
+
+async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<String, String> {
+    let (hits, warning) = find_hits(pool, q, mode, limit, meeting, query_vec).await?;
     let meetings = library::briefs(pool).await.map_err(db_err)?;
     let mut results = Vec::with_capacity(hits.len());
     for h in &hits {
@@ -591,6 +641,29 @@ mod tests {
         assert!(md.ends_with("\n[00:01] **Rossi:** uno\n\n> Nota [00:05] in mezzo\n\n[00:10] **Rossi:** due\n"), "{md}");
         m.notes[0].offset_ms = 99_000; // after everything: goes last
         assert!(meeting_markdown(&m, true, true, Some(&Page::new(&m.lines, 0, None))).ends_with("due\n\n> Nota [01:39] in mezzo\n"));
+    }
+
+    /// The sidebar used to look for the whole phrase in one transcript line (`LIKE '%…%'`).
+    #[tokio::test]
+    async fn the_sidebar_finds_words_apart_and_in_notes_one_hit_per_meeting() {
+        let p = pool().await;
+        meeting(&p, "a", "SAL portale", "2026-10-20T09:00:00Z", &[(1.0, "Rossi", "Siamo in ritardo per le credenziali di produzione"), (5.0, "Rossi", "Le credenziali arrivano lunedì")]).await;
+        meeting(&p, "b", "Analisi", "2026-10-21T09:00:00Z", &[(1.0, "Bianchi", "Parliamo del tracciato")]).await;
+        sqlx::query("INSERT INTO meeting_note_entries (id, meeting_id, text, offset_ms, created_at, updated_at) VALUES ('n1', 'b', 'chiedere le credenziali del collaudo', 2000, '2026-10-21T09:00:02Z', '2026-10-21T09:00:02Z')").execute(&p).await.unwrap();
+        search::sync_text(&p).await.unwrap();
+        let hits = sidebar_hits(&p, "credenziali produzione", None).await.unwrap();
+        assert_eq!(hits.iter().map(|h| h.meeting_id.as_str()).collect::<Vec<_>>(), ["a"]);
+        let hits = sidebar_hits(&p, "collaudo", None).await.unwrap();
+        assert_eq!(hits.iter().map(|h| (h.meeting_id.as_str(), h.kind.as_str())).collect::<Vec<_>>(), [("b", "note")]);
+        // two lines of "a" and the note of "b" hold the word: one hit each
+        let mut ids: Vec<String> = sidebar_hits(&p, "credenziali", None).await.unwrap().into_iter().map(|h| h.meeting_id).collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b"]);
+        // few meetings by the words: the ones found by meaning fill in, without repeating a meeting
+        sqlx::query("UPDATE search_chunks SET embedding = ? WHERE meeting_id = 'b' AND kind = 'transcript'").bind(embedding::to_blob(&[1.0, 0.0])).execute(&p).await.unwrap();
+        let hits = sidebar_hits(&p, "produzione", Some(vec![1.0, 0.0])).await.unwrap();
+        assert_eq!(hits.iter().map(|h| h.meeting_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(sidebar_search(&p, "  ").await.unwrap().is_empty());
     }
 
     #[tokio::test]

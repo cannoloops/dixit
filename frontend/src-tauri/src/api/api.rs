@@ -393,19 +393,25 @@ pub async fn api_search_transcripts<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    match TranscriptsRepository::search_transcripts(pool, &query).await {
-        Ok(results) => {
-            log_info!(
-                "Search completed successfully with {} results.",
-                results.len()
-            );
-            Ok(results)
-        }
-        Err(e) => {
-            log_error!("Error searching transcripts for query '{}': {}", query, e);
-            Err(format!("Failed to search transcripts: {}", e))
+    // The same search as the MCP tool (words in any order, notes and summaries too), one result per meeting.
+    let hits = crate::mcp_tools::sidebar_search(pool, &query).await.map_err(|e| {
+        log_error!("Error searching transcripts for query '{}': {}", query, e);
+        format!("Failed to search transcripts: {}", e)
+    })?;
+    let mut results = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let meeting: Option<(String, String)> = sqlx::query_as("SELECT title, CAST(created_at AS TEXT) FROM meetings WHERE id = ?")
+            .bind(&hit.meeting_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Failed to search transcripts: {}", e))?;
+        if let Some((title, timestamp)) = meeting {
+            // The sidebar shows the excerpt as plain text: no `**` around the words found.
+            results.push(TranscriptSearchResult { id: hit.meeting_id, title, match_context: hit.excerpt.replace("**", ""), timestamp });
         }
     }
+    log_info!("Search completed successfully with {} results.", results.len());
+    Ok(results)
 }
 
 #[tauri::command]
