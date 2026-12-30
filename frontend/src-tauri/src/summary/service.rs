@@ -527,8 +527,7 @@ impl SummaryService {
 
             match model {
                 Ok(model_def) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = model_def.context_size.saturating_sub(300) as usize;
+                    let optimal = builtin_token_threshold(model_def.context_size as usize);
                     info!(
                         "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
                         model_def.context_size, optimal
@@ -782,6 +781,18 @@ impl SummaryService {
     }
 
 
+}
+
+/// Tokens of the context kept for the final prompt around the transcript: instructions, the
+/// template of the call type, the user's notes.
+const BUILTIN_PROMPT_RESERVE: usize = 2500;
+
+/// How many (estimated) transcript tokens the built-in engine summarizes in one pass; beyond, in
+/// chunks. The context also holds the prompt and the answer (`DEFAULT_MAX_TOKENS`): with only 300
+/// tokens kept, a transcript just under the limit left the answer about 3000 tokens instead of 4096
+/// (92,000 characters of a real Italian call are 27,650 Gemma 4 tokens, measured with llama-helper).
+fn builtin_token_threshold(context_size: usize) -> usize {
+    context_size.saturating_sub(BUILTIN_PROMPT_RESERVE + crate::summary::summary_engine::models::DEFAULT_MAX_TOKENS as usize)
 }
 
 #[cfg(test)]
@@ -1137,6 +1148,19 @@ mod tests {
             extract_cached_english_markdown(&raw, &changed_template, Some("de")).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn builtin_threshold_leaves_room_for_the_prompt_and_the_answer() {
+        use crate::summary::summary_engine::models;
+        for model in models::get_available_models() {
+            let context = model.context_size as usize;
+            let threshold = builtin_token_threshold(context);
+            // even if every estimated token were a real one
+            assert!(threshold + BUILTIN_PROMPT_RESERVE + models::DEFAULT_MAX_TOKENS as usize <= context, "{}", model.name);
+            assert!(threshold > context / 2, "{}: too little left for the transcript", model.name);
+        }
+        assert_eq!(builtin_token_threshold(1000), 0);
     }
 
     #[test]
