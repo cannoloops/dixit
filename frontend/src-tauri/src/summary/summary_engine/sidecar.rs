@@ -76,7 +76,10 @@ impl Drop for RequestGuard {
 impl SidecarManager {
     /// Create a new sidecar manager
     pub fn new(_app_data_dir: PathBuf) -> Result<Self> {
-        let helper_binary_path = Self::resolve_helper_binary()?;
+        Ok(Self::with_helper(Self::resolve_helper_binary()?))
+    }
+
+    fn with_helper(helper_binary_path: PathBuf) -> Self {
 
         // Get idle timeout from env var or use default
         let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")
@@ -90,7 +93,7 @@ impl SidecarManager {
         );
         log::info!("Helper binary path: {}", helper_binary_path.display());
 
-        Ok(Self {
+        Self {
             child_process: Arc::new(Mutex::new(None)),
             stdin_writer: Arc::new(Mutex::new(None)),
             stdout_reader: Arc::new(Mutex::new(None)),
@@ -101,7 +104,7 @@ impl SidecarManager {
             helper_binary_path,
             current_model_path: Arc::new(RwLock::new(None)),
             idle_timeout_secs,
-        })
+        }
     }
 
     /// Resolve the path to llama-helper binary
@@ -358,6 +361,16 @@ impl SidecarManager {
 
     /// Send a request to the sidecar and wait for response
     pub async fn send_request(&self, request_json: String, timeout: Duration) -> Result<String> {
+        let result = self.exchange(request_json, timeout).await;
+        if result.is_err() {
+            // The helper crashed or the pipe is out of step: the next request must start a new one,
+            // not wait for the 30 s health check to notice.
+            self.is_healthy.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
+    async fn exchange(&self, request_json: String, timeout: Duration) -> Result<String> {
         // Track active request
         let _guard = RequestGuard::new(self.active_request_count.clone());
 
@@ -674,5 +687,32 @@ impl Drop for SidecarManager {
         // Note: Actual cleanup happens in shutdown() method
         // We can't do async work in Drop, so this is best-effort
         log::debug!("SidecarManager dropped");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A helper that dies on its first request (as llama-helper does on a prompt over the context)
+    /// used to stay "healthy" until the next ping: up to 30 s of summaries failing at once.
+    #[tokio::test]
+    async fn a_helper_that_dies_is_replaced_at_the_next_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper.sh");
+        // The first run dies without answering, the following ones answer.
+        std::fs::write(&helper, format!("#!/bin/sh\nread line\nif [ -e {0} ]; then echo pong; else touch {0}; fi\n", dir.path().join("died").display())).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sidecar = SidecarManager::with_helper(helper);
+        let model = PathBuf::from("model.gguf");
+
+        sidecar.ensure_running(model.clone()).await.unwrap();
+        assert!(sidecar.send_request("{}".into(), Duration::from_secs(10)).await.is_err());
+        assert!(!sidecar.is_healthy());
+
+        sidecar.ensure_running(model).await.unwrap();
+        assert_eq!(sidecar.send_request("{}".into(), Duration::from_secs(10)).await.unwrap(), "pong");
+        sidecar.shutdown().await.unwrap();
     }
 }
