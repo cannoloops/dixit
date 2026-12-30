@@ -128,10 +128,43 @@ async fn briefs_of(pool: &SqlitePool, id: Option<&str>) -> Result<Vec<Brief>, sq
 }
 
 /// The markdown of a stored summary result (`{"markdown": "..."}`), if it has any text.
+/// A summary edited in the app is saved as editor blocks (`summary_json`), with the markdown beside
+/// them unless its conversion failed: then the text of the blocks, one line each, stands in.
 pub fn summary_markdown(result: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(result).ok()?;
-    let md = v["markdown"].as_str()?.trim();
-    (!md.is_empty()).then(|| md.to_string())
+    let md = match v["markdown"].as_str().map(str::trim).filter(|md| !md.is_empty()) {
+        Some(md) => md.to_string(),
+        None => {
+            let mut lines = Vec::new();
+            for block in v["summary_json"].as_array()? {
+                block_lines(block, &mut lines);
+            }
+            lines.join("\n")
+        }
+    };
+    (!md.is_empty()).then_some(md)
+}
+
+/// The text of one editor block and of the blocks nested in it.
+fn block_lines(block: &serde_json::Value, out: &mut Vec<String>) {
+    fn text(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::Array(items) => items.iter().for_each(|i| text(i, out)),
+            serde_json::Value::Object(o) => match o.get("text").and_then(|t| t.as_str()) {
+                Some(t) => out.push_str(t),
+                None => o.get("content").into_iter().for_each(|c| text(c, out)), // links, table cells
+            },
+            _ => {}
+        }
+    }
+    let mut line = String::new();
+    text(&block["content"], &mut line);
+    if !line.trim().is_empty() {
+        out.push(line.trim().to_string());
+    }
+    for child in block["children"].as_array().into_iter().flatten() {
+        block_lines(child, out);
+    }
 }
 
 pub async fn load(pool: &SqlitePool, id: &str) -> Result<Option<Meeting>, sqlx::Error> {
@@ -226,6 +259,15 @@ mod tests {
         assert_eq!(summary_markdown(r##"{"markdown": "# Titolo\n\nTesto"}"##).as_deref(), Some("# Titolo\n\nTesto"));
         assert_eq!(summary_markdown(r#"{"markdown": "  "}"#), None);
         assert_eq!(summary_markdown("non json"), None);
+        // edited in the app and saved without markdown: the blocks' text
+        let edited = r#"{"summary_json": [
+            {"type": "heading", "content": [{"type": "text", "text": "Decisioni"}], "children": []},
+            {"type": "bulletListItem", "content": [{"type": "text", "text": "Rilascio "}, {"type": "link", "content": [{"type": "text", "text": "a luglio"}]}],
+             "children": [{"type": "bulletListItem", "content": [{"type": "text", "text": "dopo i test"}]}]},
+            {"type": "paragraph", "content": []}
+        ]}"#;
+        assert_eq!(summary_markdown(edited).as_deref(), Some("Decisioni\nRilascio a luglio\ndopo i test"));
+        assert_eq!(summary_markdown(r#"{"summary_json": []}"#), None);
     }
 
     #[tokio::test]
