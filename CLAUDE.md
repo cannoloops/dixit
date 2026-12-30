@@ -70,7 +70,7 @@ Server `dixit`, HTTP streamable su `http://127.0.0.1:7337/mcp`. Tutti i tool son
 |---|---|
 | `live_transcript` | La trascrizione della registrazione in corso |
 | `list_meetings` | Riunioni, più recenti prima: filtri `from`, `to`, `updated_since` (ingest incrementale), `limit`, `offset` |
-| `get_meeting` | Metadati, tipo di call, partecipanti, riassunto, note, trascrizione. `format: json\|markdown` (pronto per una wiki), `include_notes`, `include_transcript`, `transcript_offset`/`transcript_limit` (pagine di circa 18k caratteri); in markdown intestazione e riassunto solo nella prima pagina) |
+| `get_meeting` | Metadati, tipo di call, partecipanti, riassunto, note, trascrizione. `format: json\|markdown` (pronto per una wiki), `include_notes`, `include_transcript`, `transcript_offset`/`transcript_limit` (pagine di circa 18k caratteri; in markdown intestazione e riassunto solo nella prima pagina) |
 | `transcribe_file` | Trascrive un file audio o video del Mac (`path` assoluto, `title`, `language`) in una nuova riunione, con Whisper large-v3 e poi il riassunto automatico. Gira in background, un file alla volta; niente parlanti (una sola traccia mixata) |
 | `transcription_status` | Stato dell'ultimo `transcribe_file`: `running` con fase e percentuale, `done` con `meeting_id`, `failed` con l'errore |
 | `search_transcripts` | `mode: classic` (SQLite FTS5), `smart` (embedding, nessun LLM), `hybrid` (fusione RRF, default). Cerca anche in note e riassunti. Ogni risultato porta `transcript_offset`, la riga da cui leggere con `get_meeting` |

@@ -3,7 +3,8 @@
 //! DIXIT_DB_COPY=/path/copy.sqlite DIXIT_OUT=/path/out \
 //!   cargo test --lib -p meetily verifica_riassunti -- --ignored --nocapture
 //! Optional: DIXIT_MODEL (default gemma4:latest, via Ollama), DIXIT_ONLY (meeting id prefix),
-//! DIXIT_IDS (meeting ids, comma-separated).
+//! DIXIT_IDS (meeting ids, comma-separated), DIXIT_TEMPLATE (this template instead of the one of
+//! the meeting's type, e.g. project_sync, which is never picked automatically).
 //! With the app's own engine, as the colleagues run it: DIXIT_PROVIDER=builtin-ai
 //! DIXIT_MODEL=gemma4:e4b DIXIT_APP_DATA=<dir with models/summary/*.gguf>.
 //! The run goes on after a meeting with missing sections and fails at the end, report written.
@@ -59,10 +60,15 @@ async fn verifica_riassunti() {
         let class = classify_meeting(&client, &provider, &model, "", &text, None, None, app_data.as_ref(), None)
             .await
             .unwrap();
-        let template = templates::get_template(class.kind.template_id()).unwrap();
+        let template_id = std::env::var("DIXIT_TEMPLATE").unwrap_or_else(|_| class.kind.template_id().to_string());
+        // In the app the templates outside the built-in five come from the bundle's resources: here, from the repo.
+        let template = templates::get_template(&template_id).unwrap_or_else(|_| {
+            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates").join(format!("{template_id}.json"));
+            serde_json::from_str(&std::fs::read_to_string(file).expect("template file")).expect("template json")
+        });
         let started = std::time::Instant::now();
         let summary = generate_meeting_summary(
-            &client, &provider, &model, "", &text, "", &notes, class.kind.template_id(), &template,
+            &client, &provider, &model, "", &text, "", &notes, &template_id, &template,
             threshold, None, None, None, None, None, app_data.as_ref(), None, Some("it"), Some("it"), None,
         )
         .await
@@ -83,7 +89,7 @@ async fn verifica_riassunti() {
         std::fs::write(out.join(format!("{id}.transcript.txt")), &text).unwrap();
         report.push(serde_json::json!({
             "id": id, "title": title, "chars": text.chars().count(), "type": class.kind.id(),
-            "reason": class.reason, "template": class.kind.template_id(),
+            "reason": class.reason, "template": template_id,
             "missing_sections": missing_sections, "missing_italian_titles": missing_italian_titles,
             "numbers_not_in_transcript": suspicious,
             "seconds": started.elapsed().as_secs(), "notes": notes,
