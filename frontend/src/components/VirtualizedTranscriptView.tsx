@@ -165,6 +165,9 @@ const TranscriptLine = memo(function TranscriptLine({
     );
 });
 
+// Edits still open, by note id: while recording, the growing list unmounts the rows that scroll away.
+const openNoteDrafts = new Map<string, string>();
+
 /** A note of the user at its instant: petrol rule on the left, "Nota" label, edit and delete on hover. */
 const NoteLine = memo(function NoteLine({
     segment,
@@ -177,12 +180,16 @@ const NoteLine = memo(function NoteLine({
     onEdit?: (id: string, text: string) => void;
     onDelete?: (id: string) => void;
 }) {
-    const [editing, setEditing] = useState(false);
+    const [editing, setEditing] = useState(() => openNoteDrafts.has(segment.id));
     const [confirmingDelete, setConfirmingDelete] = useState(false);
-    const [draft, setDraft] = useState(segment.text);
+    const [draft, setDraft] = useState(() => openNoteDrafts.get(segment.id) ?? segment.text);
+    const stop = () => {
+        openNoteDrafts.delete(segment.id);
+        setEditing(false);
+    };
     const commit = () => {
         const text = draft.trim();
-        setEditing(false);
+        stop();
         if (text && text !== segment.text) onEdit?.(segment.id, text);
     };
 
@@ -204,15 +211,15 @@ const NoteLine = memo(function NoteLine({
                         <Input
                             autoFocus
                             value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
+                            onChange={(e) => { setDraft(e.target.value); openNoteDrafts.set(segment.id, e.target.value); }}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
-                                if (e.key === 'Escape') setEditing(false);
+                                if (e.key === 'Escape') stop();
                             }}
                             aria-label={t('noteEdit')}
                         />
                         <Button size="sm" variant="ghost" onClick={commit} aria-label={t('noteSave')}><Check /></Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(false)} aria-label={t('noteCancel')}><X /></Button>
+                        <Button size="sm" variant="ghost" onClick={stop} aria-label={t('noteCancel')}><X /></Button>
                     </>
                 ) : (
                     <>
@@ -228,7 +235,7 @@ const NoteLine = memo(function NoteLine({
                                         variant="ghost"
                                         title={t('noteEdit')}
                                         aria-label={t('noteEdit')}
-                                        onClick={() => { setDraft(segment.text); setEditing(true); }}
+                                        onClick={() => { setDraft(segment.text); openNoteDrafts.set(segment.id, segment.text); setEditing(true); }}
                                     >
                                         <Pencil />
                                     </Button>
