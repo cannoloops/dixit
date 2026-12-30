@@ -114,7 +114,7 @@ const TranscriptLine = memo(function TranscriptLine({
             className={cn(
                 'grid items-baseline justify-center gap-x-3 text-sm',
                 hasSpeakers
-                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)]'
+                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)] @max-[32rem]:grid-cols-[minmax(0,5.5rem)_3.5rem_minmax(0,68ch)]'
                     : 'grid-cols-[3.5rem_minmax(0,68ch)]',
                 isCurrentStart ? 'pb-1 pt-5' : isTurnStart && hasSpeakers ? 'pb-1 pt-4' : 'py-1'
             )}
@@ -191,7 +191,7 @@ const NoteLine = memo(function NoteLine({
             className={cn(
                 'group grid items-baseline justify-center gap-x-3 py-2 text-sm',
                 hasSpeakers
-                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)]'
+                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)] @max-[32rem]:grid-cols-[minmax(0,5.5rem)_3.5rem_minmax(0,68ch)]'
                     : 'grid-cols-[3.5rem_minmax(0,68ch)]'
             )}
         >
