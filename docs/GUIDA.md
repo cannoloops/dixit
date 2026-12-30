@@ -92,7 +92,7 @@ Per dare un nome a un «Parlante X», rinominalo nel pannello dei parlanti: nell
 
 ## Ritrovare e gestire le riunioni
 
-- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli e nel testo delle trascrizioni. Non cerca nelle note e nei riassunti.
+- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli, nelle trascrizioni, nelle note e nei riassunti, con le parole in qualsiasi ordine.
 - **Rinomina:** usa la matita sulla riga nella barra a sinistra, oppure clicca il titolo nella riunione. La cartella sul disco conserva il nome di prima.
 - **Eliminare:** prima di eliminare note, modelli o registrazioni da recuperare, Dixit chiede conferma.
 
@@ -105,7 +105,7 @@ Sono funzioni beta, accese di default: le trovi in **Impostazioni › Beta**.
 
 ## Collegare un agente
 
-Dixit può fare da memoria ai tuoi agenti (Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI, Cursor, VS Code e altri): chiedi cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video.
+Dixit può fare da memoria ai tuoi agenti (Claude Code, Claude Desktop, Codex, Antigravity, Gemini CLI, Cursor, VS Code e altri): chiedi cosa si è detto nella call in corso, cerca nelle riunioni passate o fai trascrivere un file audio o video. Dixit deve essere aperta perché gli agenti si colleghino.
 
 1. Apri **Impostazioni › Automazione › Agenti** e accendi **Server MCP locale**.
 2. Scegli il tuo agente dal menu e copia il comando o la configurazione che compare, seguendo l'indicazione sopra (di solito: incolla nel terminale, oppure aggiungi a un file e riavvia l'agente).

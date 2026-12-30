@@ -474,7 +474,10 @@ const Sidebar: React.FC = () => {
 
   const openMeeting = (meeting: CurrentMeeting) => {
     setCurrentMeeting({ id: meeting.id, title: meeting.title });
-    router.push(`/meeting-details?id=${meeting.id}`);
+    const offset = searchQuery.trim()
+      ? searchResults.find((result) => result.id === meeting.id)?.transcriptOffset
+      : null;
+    router.push(`/meeting-details?id=${meeting.id}${offset == null ? '' : `&line=${offset}`}`);
   };
 
   // Summaries on their way or running, automatic and manual: each one can be stopped from here.

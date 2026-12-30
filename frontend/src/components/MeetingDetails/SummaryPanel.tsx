@@ -242,9 +242,9 @@ export function SummaryPanel({
   return (
     <div className="@container flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-card">
       {/* Wraps rather than pushing Save and Copy off the panel. */}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-4 py-1">
-        <h2 className="text-sm font-semibold">{t('summary')}</h2>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <h2 className="shrink-0 text-sm font-semibold">{t('summary')}</h2>
+        <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
           {transcripts.length > 0 && typeSlot}
           <SummaryGeneratorButtonGroup
             modelConfig={modelConfig}

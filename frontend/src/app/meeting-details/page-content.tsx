@@ -25,6 +25,7 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGeneration';
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { MeetingTypePicker } from '@/components/MeetingDetails/MeetingTypePicker';
+import { JumpTo } from '@/lib/notes';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingNotes } from '@/hooks/meeting-details/useMeetingNotes';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
@@ -61,6 +62,7 @@ export default function PageContent({
   segments,
   hasMore,
   isLoadingMore,
+  jumpOffset,
   totalCount,
   loadedCount,
   onLoadMore,
@@ -74,6 +76,8 @@ export default function PageContent({
   segments?: any[];
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  /** Transcript line to open at (from the sidebar search). */
+  jumpOffset?: number;
   totalCount?: number;
   loadedCount?: number;
   onLoadMore?: () => void;
@@ -92,7 +96,7 @@ export default function PageContent({
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const titleBeforeEdit = useRef<string | null>(null);
-  const [jumpTo, setJumpTo] = useState<{ id: string; nonce: number } | null>(null);
+  const [jumpTo, setJumpTo] = useState<JumpTo | null>(null);
 
   // Ref to store the modal open function from SummaryGeneratorButtonGroup
   const openModelSettingsRef = useRef<(() => void) | null>(null);
@@ -217,6 +221,14 @@ export default function PageContent({
     setActiveTab('transcript');
     setJumpTo({ id: lineId, nonce: Date.now() });
   }, [meeting.id]);
+
+  // A search hit opens the meeting at the line that matched.
+  useEffect(() => {
+    if (jumpOffset === undefined) return;
+    manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
+    setActiveTab('transcript');
+    setJumpTo({ offset: jumpOffset, nonce: Date.now() });
+  }, [meeting.id, jumpOffset]);
 
   const handleStartEditingTitle = () => {
     titleBeforeEdit.current = meetingData.meetingTitle;

@@ -56,9 +56,9 @@ export function MeetingTypePicker({ meetingId, refreshKey, onPick }: MeetingType
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" title={reason}>
+        <Button variant="outline" size="sm" title={reason} className="min-w-0 shrink">
           <Tag />
-          <span>{info ? t(LABEL[info.type]) : t('typeAuto')}</span>
+          <span className="truncate">{info ? t(LABEL[info.type]) : t('typeAuto')}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-xs">

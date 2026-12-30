@@ -24,6 +24,7 @@ interface MeetingDetailsResponse {
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
+  const line = searchParams.get('line');
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const router = useRouter();
   const [meetingDetails, setMeetingDetails] = useState<MeetingDetailsResponse | null>(null);
@@ -196,6 +197,7 @@ function MeetingDetailsContent() {
   }
 
   return <PageContent
+    jumpOffset={line === null ? undefined : Number(line)}
     key={meetingId}
     initialSummary={summaryResponse}
     meeting={meetingDetails}

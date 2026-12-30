@@ -8,6 +8,8 @@ import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { locale } from '@/i18n';
 import { t } from '@/i18n/meeting';
+import { useMe } from '@/components/dixit';
+import { transcriptLines } from '@/lib/copy-transcript';
 
 const INCLUDE_NOTES_KEY = 'dixit.copy.includeNotes';
 
@@ -26,6 +28,8 @@ export function useCopyOperations({
   aiSummary,
   blockNoteSummaryRef,
 }: UseCopyOperationsProps) {
+  const me = useMe();
+
   // "Include my notes": on by default, remembers the last choice.
   const [includeNotes, setIncludeNotesState] = useState<boolean>(() => {
     try {
@@ -91,33 +95,13 @@ export function useCopyOperations({
 
     console.log(`✅ Copying ${allTranscripts.length} transcripts to clipboard`);
 
-    // Format timestamps as recording-relative [MM:SS] instead of wall-clock time
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        // For old transcripts without audio_start_time, use wall-clock time
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      const mins = Math.floor(totalSecs / 60);
-      const secs = totalSecs % 60;
-      return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-    };
-
     const header = `# ${t('mdTranscriptTitle', { title: meetingTitle ?? meeting.title })}\n\n`;
     const date = `## ${t('mdDate')}: ${new Date(meeting.created_at).toLocaleDateString(locale)}\n\n`;
     // Notes go between the lines, as `> Nota [mm:ss] text` (same as the .md in the meeting folder).
     const notes = includeNotes
       ? await invokeTauri<MeetingNote[]>('meeting_notes_list', { meetingId: meeting.id }).catch(() => [])
       : [];
-    const rows: { at: number; line: string }[] = [
-      ...allTranscripts.map(t => ({ at: t.audio_start_time ?? 0, line: `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  ` })),
-      ...notes.map(n => ({
-        at: n.offset_ms / 1000,
-        line: `> ${t('noteLabel')} ${formatTime(n.offset_ms / 1000, '')} ${n.text.replace(/\s+/g, ' ')}  `,
-      })),
-    ];
-    // Stable sort: a note goes after the lines that start at or before it.
-    const fullTranscript = rows.sort((a, b) => a.at - b.at).map(r => r.line).join('\n');
+    const fullTranscript = transcriptLines(allTranscripts, notes, me);
 
     await navigator.clipboard.writeText(header + date + fullTranscript);
     toast.success(t('transcriptCopied'));
@@ -132,7 +116,7 @@ export function useCopyOperations({
       transcript_length: allTranscripts.length.toString(),
       word_count: wordCount.toString()
     });
-  }, [meeting, meetingTitle, fetchAllTranscripts, includeNotes]);
+  }, [meeting, meetingTitle, fetchAllTranscripts, includeNotes, me]);
 
   // Copy summary to clipboard
   const handleCopySummary = useCallback(async () => {
@@ -199,7 +183,7 @@ export function useCopyOperations({
         minute: '2-digit'
       };
       const header = `# ${t('mdSummaryTitle', { title: meetingTitle })}\n\n`;
-      const metadata = `**${t('mdMeetingId')}:** ${meeting.id}\n**${t('mdDate')}:** ${new Date(meeting.created_at).toLocaleDateString(locale, dateFormat)}\n**${t('mdCopiedOn')}:** ${new Date().toLocaleDateString(locale, dateFormat)}\n\n---\n\n`;
+      const metadata = `**${t('mdDate')}:** ${new Date(meeting.created_at).toLocaleDateString(locale, dateFormat)}\n\n---\n\n`;
 
       const fullMarkdown = header + metadata + summaryMarkdown;
       await navigator.clipboard.writeText(fullMarkdown);

@@ -71,5 +71,26 @@
 /* BlockNote pads 54px on both sides: too much in a side column. The left keeps room for the
    block handles; a table wider than the column scrolls. */
 .bn-container.bn-container .bn-editor {
-  padding-inline: 3rem 0.5rem;
+  padding-inline: 2.5rem 0.5rem;
+}
+
+/* Tables fit the column: BlockNote gives every cell at least 120px (inline variable, used with
+   !important), so the fourth column of the actions table stayed out of view. Text wraps between
+   words; a table that still does not fit scrolls, with its scrollbar.
+   ponytail: column widths dragged by hand are ignored while the table is wider than the column. */
+.bn-container.bn-container [data-content-type="table"] table {
+  --default-cell-min-width: 0px !important;
+  table-layout: auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  word-break: normal !important;
+}
+.bn-container.bn-container [data-content-type="table"] :is(th, td) {
+  padding: 4px 5px;
+  font-size: 12.5px;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.bn-container.bn-container .tableWrapper {
+  padding-inline: 4px;
 }
