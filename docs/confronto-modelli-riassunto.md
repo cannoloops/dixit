@@ -4,8 +4,8 @@
 
 ## Esito
 
-- **Default: Gemma 4 E4B Q4_K_M**, incluso nel pacchetto. Italiano corretto, nessuna invenzione sulle tre riunioni, stessi pesi del `gemma4:latest` di Ollama usato finora.
-- **Gemma 4 26B-A4B (MoE) vince nettamente sulla qualità**: decisioni e azioni più precise, citazioni giuste, nessun errore di fatto. Ed è anche più veloce. Pesa però 16 GB su disco e circa 24 GB di RAM residente. Quindi è un'**opzione esperto da scaricare** (`gemma4:26b-a4b`), non il default: il pacchetto resterebbe a 25 GB e i Mac da 16 GB dei colleghi non ce la fanno.
+- **Default: Gemma 4 E4B Q4_K_M**, scaricato al primo avvio (all'epoca del confronto era incluso nel pacchetto). Italiano corretto, nessuna invenzione sulle tre riunioni, stessi pesi del `gemma4:latest` di Ollama usato finora.
+- **Gemma 4 26B-A4B (MoE) vince nettamente sulla qualità**: decisioni e azioni più precise, citazioni giuste, nessun errore di fatto. Ed è anche più veloce. Pesa però 16 GB su disco e circa 24 GB di RAM residente. Quindi è un'**opzione esperto da scaricare** (`gemma4:26b-a4b`), non il default: sarebbero 16 GB in più da scaricare e i Mac da 16 GB dei colleghi non ce la fanno.
 - **Qwen 3.5 4B** è il più lento e fa errori di fatto (per esempio scambia una cifra in euro per un numero di giorni) e di italiano («Reporto», «contenrà», «è stato spento molto tempo»). Resta disponibile ma non è più consigliato.
 - Large-v3 resta il modello di trascrizione definitivo (non era in discussione).
 

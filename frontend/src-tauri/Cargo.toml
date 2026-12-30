@@ -35,8 +35,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 #            cargo build --release --features hipblas (AMD GPU with ROCm)
 #            cargo build --release --features vulkan  (Other GPUs)
 #
-# QUICK START: Use the helper scripts!
-#   ./build-gpu.sh (Unix/macOS)
+# QUICK START:
+#   pnpm run tauri:dev / tauri:build from frontend/ (macOS, picks --features metal)
 #   .\build-gpu.ps1 (Windows PowerShell)
 #
 [features]

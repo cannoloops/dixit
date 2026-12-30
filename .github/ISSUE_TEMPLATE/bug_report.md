@@ -21,11 +21,10 @@ assignees: ''
 3. [And so on...]
 
 ## Environment
-- OS: [e.g., macOS, Windows, Linux]
-- Browser: [e.g., Chrome, Firefox, Safari]
-- Version: [e.g., 1.0.0]
-- Node Version: [e.g., 18.0.0]
-- npm/pnpm Version: [e.g., 8.0.0]
+- macOS: [e.g., 15.2]
+- Mac: [e.g., MacBook Pro M3 Pro, 18 GB]
+- Dixit version: [Info, at the bottom of the sidebar]
+- Call app: [e.g., Teams, Google Meet in Chrome, Zoom]
 
 ## Screenshots/Videos
 [If applicable, add screenshots or videos to help explain your problem]

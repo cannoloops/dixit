@@ -123,6 +123,6 @@ Tre call Teams vere (80 min di riunione, una 1:1 di 14 min, più una ripresa a m
 | Valore | Dove | Ora |
 |---|---|---|
 | Secondi prima dell'avvio / dello stop | Impostazioni → Automazione | 5 / 45 |
-| Soglia stessa voce | `speakers/cluster.rs` `SAME_SPEAKER_THRESHOLD` | 0.6 |
+| Soglia stessa voce | `speakers/cluster.rs` `SAME_SPEAKER_THRESHOLD` | 0.35 |
 | Io/Altri (energia mic vs sistema) | `speakers/naming.rs` `MIC_FLOOR_RMS`, `MIC_OVER_SYSTEM` | 0.005 / 2.0 |
 | Ritardo dei sottotitoli | `teams/captions.rs` `CAPTION_LAG_SECS` | 1.5 s |
