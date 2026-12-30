@@ -28,19 +28,6 @@ impl AudioCaptureBackend {
         }
     }
 
-    /// Get description
-    pub fn description(&self) -> &'static str {
-        match self {
-            AudioCaptureBackend::ScreenCaptureKit => {
-                "Apple's ScreenCaptureKit framework - Higher level API with good compatibility"
-            }
-            #[cfg(target_os = "macos")]
-            AudioCaptureBackend::CoreAudio => {
-                "Direct Core Audio API - Lower latency, more control over audio pipeline"
-            }
-        }
-    }
-
     /// Get backend from string
     pub fn from_string(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
@@ -118,10 +105,6 @@ impl BackendConfig {
         *self.current_backend.write().unwrap() = backend;
     }
 
-    /// Get available backends
-    pub fn available(&self) -> Vec<AudioCaptureBackend> {
-        AudioCaptureBackend::available_backends()
-    }
 
     /// Reset to default
     pub fn reset(&self) {
@@ -144,10 +127,6 @@ pub fn set_current_backend(backend: AudioCaptureBackend) {
     BACKEND_CONFIG.set(backend);
 }
 
-/// Get available backends
-pub fn get_available_backends() -> Vec<AudioCaptureBackend> {
-    BACKEND_CONFIG.available()
-}
 
 #[cfg(test)]
 mod tests {
