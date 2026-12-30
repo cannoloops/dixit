@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { toast } from 'sonner';
+import { markWhatsNewSeen } from '@/components/WhatsNew';
 import { t } from '@/i18n/onboarding';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -514,6 +515,7 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
       await invoke('complete_onboarding', {
         model: modelToSave,
       });
+      await markWhatsNewSeen(); // fresh install: the news of this version is not news
       setCompleted(true);
       console.log('[OnboardingContext] Onboarding completed with model:', modelToSave);
 
