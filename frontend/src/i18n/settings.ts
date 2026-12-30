@@ -14,7 +14,6 @@ export const t = makeT({
     tabSummary: 'Riassunto',
     tabBeta: 'Beta',
     tabAdvanced: 'Avanzate',
-    tabAbout: 'Info',
 
     // Generali
     loadingPreferences: 'Caricamento preferenze…',
@@ -236,8 +235,6 @@ export const t = makeT({
     betaImportDesc: 'Importa file audio da trascrivere, oppure ritrascrivi riunioni esistenti con impostazioni di lingua diverse.',
 
     // Moduli
-    showPassword: 'Mostra password',
-    hidePassword: 'Nascondi password',
   },
   en: {
     localOnly: 'Dixit sends no usage analytics. Audio and transcripts stay on your Mac; the text leaves it only if you pick a cloud provider for the summary.',
@@ -251,7 +248,6 @@ export const t = makeT({
     tabSummary: 'Summary',
     tabBeta: 'Beta',
     tabAdvanced: 'Advanced',
-    tabAbout: 'About',
 
     // General
     loadingPreferences: 'Loading preferences…',
@@ -473,7 +469,5 @@ export const t = makeT({
     betaImportDesc: 'Import audio files to transcribe, or retranscribe existing meetings with different language settings.',
 
     // Forms
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
   },
 });
