@@ -201,7 +201,10 @@ export default function PageContent({
   );
   const handleCancelAuto = useCallback(async () => {
     if (!autoJob) return;
-    if (await cancelSummaryJob(autoJob).catch(() => false)) {
+    const cancelled = await cancelSummaryJob(autoJob).catch(() => null);
+    if (cancelled === null) {
+      toast.error(tShell('summaryCancelFailed'));
+    } else if (cancelled) {
       toast.info(tShell('autoSummaryCancelled'), { description: tShell('autoSummaryCancelledDesc') });
     } else {
       toast.info(tShell('summaryAlreadyDone'));
@@ -263,6 +266,7 @@ export default function PageContent({
     const edited = meetingData.isSummaryDirty || isSummaryEdited(meeting.id);
     const go = () => {
       markSummaryEdited(meeting.id, false);
+      meetingData.blockNoteSummaryRef.current?.discard();
       run();
     };
     if (edited && hasVisibleSummaryContent(meetingData.aiSummary)) setPendingOverwrite(() => go);

@@ -6,6 +6,9 @@ export const t = makeT({
     // Page
     noMeetingSelected: "Nessuna riunione selezionata. Scegline una dall'archivio a sinistra.",
     openFailed: 'Impossibile aprire la riunione',
+    summaryLoadFailed: 'Impossibile caricare il riassunto di questa riunione.',
+    summaryNotSaved: 'Modifiche al riassunto non salvate',
+    rtCancelFailed: 'Impossibile annullare la ritrascrizione',
     goBack: 'Torna indietro',
     loading: 'Caricamento…',
     untitled: 'Riunione senza titolo',
@@ -204,6 +207,9 @@ export const t = makeT({
     // Page
     noMeetingSelected: 'No meeting selected. Pick one from the archive on the left.',
     openFailed: "Couldn't open the meeting",
+    summaryLoadFailed: "Couldn't load the summary of this meeting.",
+    summaryNotSaved: 'Summary changes not saved',
+    rtCancelFailed: "Couldn't cancel the retranscription",
     goBack: 'Go back',
     loading: 'Loading…',
     untitled: 'Untitled meeting',

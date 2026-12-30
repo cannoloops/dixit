@@ -82,7 +82,10 @@ const Sidebar: React.FC = () => {
     isSearching,
     meetings,
     setMeetings,
-    serverAddress
+    serverAddress,
+    searchFailed,
+    meetingsFailed,
+    refetchMeetings,
   } = useSidebar();
 
   // Get recording state from RecordingStateContext (single source of truth)
@@ -477,8 +480,9 @@ const Sidebar: React.FC = () => {
   // Summaries on their way or running, automatic and manual: each one can be stopped from here.
   const summaryJobs = useSummariesInProgress();
   const stopSummaryJob = async (job: SummaryJob) => {
-    const done = await cancelSummaryJob(job).catch(() => false);
-    if (!done) toast.info(t('summaryAlreadyDone'));
+    const done = await cancelSummaryJob(job).catch(() => null);
+    if (done === null) toast.error(t('summaryCancelFailed'));
+    else if (!done) toast.info(t('summaryAlreadyDone'));
     else if (job.phase === 'generating') toast.info(t('summaryStopped'));
     else toast.info(t('autoSummaryCancelled'), { description: t('autoSummaryCancelledDesc') });
   };
@@ -799,7 +803,20 @@ const Sidebar: React.FC = () => {
 
         {renderArchive()}
 
-        {visibleMeetings.length === 0 && !(query && isSearching) && (
+        {(meetingsFailed || (query && searchFailed)) && (
+          <div role="alert" className="px-2 py-3 text-xs text-error">
+            <p>{meetingsFailed ? t('meetingsFailed') : t('searchFailed')}</p>
+            <button
+              type="button"
+              className="mt-1 font-medium underline"
+              onClick={() => (meetingsFailed ? void refetchMeetings() : void searchTranscripts(searchQuery))}
+            >
+              {t('retry')}
+            </button>
+          </div>
+        )}
+
+        {visibleMeetings.length === 0 && !meetingsFailed && !(query && (isSearching || searchFailed)) && (
           <p className="px-2 py-3 text-xs text-rail-muted">
             {query ? t('noResults', { query: searchQuery.trim() }) : t('noMeetings')}
           </p>
