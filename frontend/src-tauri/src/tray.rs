@@ -69,9 +69,15 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
         "stop_recording" => stop_recording_handler(app),
         "cancel_recording" => crate::autopilot::cancel_in_background(app),
         "teams_transcription" => {
-            tauri::async_runtime::spawn(async {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
                 if let Err(e) = crate::teams::teams_request_native_transcription().await {
                     log::warn!("Tray: Teams transcription not requested: {e}");
+                    crate::autopilot::notify(
+                        &app,
+                        tr("Trascrizione di Teams non richiesta", "Teams transcription not requested"),
+                        tr("Non c'è una call Teams in registrazione.", "No Teams call is being recorded."),
+                    );
                 }
             });
         }
@@ -145,6 +151,15 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
                 let _ = window.eval("sessionStorage.setItem('autoStartRecording', 'true')"); // Set the flag to start recording automatically
                 let _ = window.eval("window.location.assign('/')");
             }
+            // The page starts the recording, or does not (model not ready, permission refused):
+            // the menu must not stay on «Avvio della registrazione…» with nothing to click.
+            for _ in 0..30 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if crate::is_recording().await {
+                    break;
+                }
+            }
+            update_tray_menu_async(&app_clone).await;
         }
     });
 }

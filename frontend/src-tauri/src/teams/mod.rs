@@ -118,7 +118,7 @@ impl NativeState {
 pub async fn teams_request_native_transcription() -> Result<(), String> {
     let session = crate::autopilot::current_session()
         .filter(|s| s.platform == crate::autopilot::tracker::Platform::Teams)
-        .ok_or("Nessuna call Teams in registrazione")?;
+        .ok_or(crate::i18n::tr("Nessuna call Teams in registrazione", "No Teams call is being recorded"))?;
     log::info!("Teams native transcription requested by the user");
     NATIVE.lock().unwrap().request(session.id);
     Ok(())
