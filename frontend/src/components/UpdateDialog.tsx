@@ -22,6 +22,15 @@ import { t as tApp } from '@/i18n/app';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { userError } from '@/lib/userError';
 
+/** A final transcript or an import is running: a relaunch would cut it. */
+// ponytail: the queue and the speaker pass have no command yet, so they are not covered.
+const isBatchRunning = () =>
+  Promise.all(
+    ['is_retranscription_in_progress_command', 'is_import_in_progress_command'].map((command) =>
+      invoke<boolean>(command).catch(() => false)
+    )
+  ).then((running) => running.some(Boolean));
+
 interface UpdateDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,7 +41,17 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
   const [isDownloading, setIsDownloading] = useState(false);
   // Installing relaunches Dixit: never while a recording or its final pass is running.
   const { isRecording, isStopping, isProcessing } = useRecordingState();
-  const busy = isRecording || isStopping || isProcessing;
+  const [batchRunning, setBatchRunning] = useState(false);
+  const busy = isRecording || isStopping || isProcessing || batchRunning;
+  const [attempt, setAttempt] = useState(0); // "Try again" re-runs the preparation
+
+  useEffect(() => {
+    if (!open) return;
+    const read = () => isBatchRunning().then(setBatchRunning);
+    read();
+    const timer = setInterval(read, 3000);
+    return () => clearInterval(timer);
+  }, [open]);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<Update | null>(null);
@@ -62,7 +81,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       setError(null);
       setUpdate(null);
     }
-  }, [open, updateInfo]);
+  }, [open, updateInfo, attempt]);
 
   const handleDownloadAndInstall = async () => {
     // Get update object if not already available
@@ -138,7 +157,7 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
       handleOpenChange(false);
 
       // A call may have started during the download: never relaunch over a recording.
-      if (await invoke<boolean>('is_recording').catch(() => false)) {
+      if ((await invoke<boolean>('is_recording').catch(() => false)) || (await isBatchRunning())) {
         toast.success(t('updateInstalledLater'));
         return;
       }
@@ -271,6 +290,10 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             </div>
           )}
 
+          {!isDownloading && !error && (
+            <p className="text-xs text-muted-foreground">{t('updateAccessibility')}</p>
+          )}
+
           {error && (
             <p className="text-sm text-error">{error}</p>
           )}
@@ -292,9 +315,12 @@ export function UpdateDialog({ open, onOpenChange, updateInfo }: UpdateDialogPro
             </>
           )}
           {error && (
-            <Button variant="outline" onClick={() => handleOpenChange(false)}>
-              {tApp('close')}
-            </Button>
+            <>
+              <Button variant="outline" onClick={() => handleOpenChange(false)}>
+                {tApp('close')}
+              </Button>
+              <Button onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
+            </>
           )}
         </DialogFooter>
       </DialogContent>

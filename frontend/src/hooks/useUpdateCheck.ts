@@ -52,12 +52,15 @@ export function useUpdateCheck(options: UseUpdateCheckOptions = {}) {
 
   useEffect(() => {
     if (checkOnMount) {
-      // Delay the check slightly to avoid blocking app startup
-      const timer = setTimeout(() => {
-        checkForUpdates(false);
-      }, 2000); // Check 2 seconds after mount
+      // Delay the check slightly to avoid blocking app startup; then again every few hours,
+      // because closing the window only hides it and Dixit stays open for days.
+      const timer = setTimeout(() => checkForUpdates(false), 2000);
+      const repeat = setInterval(() => checkForUpdates(false), 4 * 60 * 60 * 1000);
 
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        clearInterval(repeat);
+      };
     }
   }, [checkOnMount]);
 

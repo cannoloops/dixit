@@ -103,7 +103,8 @@ export const t = makeT({
     updatePrepareFailed: "Impossibile preparare l'aggiornamento: {error}",
     updateInstalled: 'Aggiornamento installato. Dixit si riavvia…',
     updateInstallFailed: 'Download o installazione non riusciti.',
-    updateAfterRecording: 'Installa a registrazione finita: il riavvio la interromperebbe.',
+    updateAfterRecording: 'Installa quando registrazione e trascrizione sono finite: il riavvio le interromperebbe.',
+    updateAccessibility: 'Dopo l’aggiornamento, se i nomi o l’avvio automatico non funzionano, togli e riaggiungi Dixit in Impostazioni di Sistema › Privacy e sicurezza › Accessibilità.',
     updateInstalledLater: 'Aggiornamento installato: sarà attivo al prossimo avvio di Dixit.',
     updateFailedToast: 'Aggiornamento non riuscito: {error}',
 
@@ -265,7 +266,8 @@ export const t = makeT({
     updatePrepareFailed: 'Could not prepare the update: {error}',
     updateInstalled: 'Update installed. Dixit is restarting…',
     updateInstallFailed: 'Download or installation failed.',
-    updateAfterRecording: 'Install once the recording ends: restarting would stop it.',
+    updateAfterRecording: 'Install once recording and transcription are over: restarting would stop them.',
+    updateAccessibility: 'After updating, if names or auto-start stop working, remove Dixit and add it again in System Settings › Privacy & Security › Accessibility.',
     updateInstalledLater: 'Update installed: it takes effect next time Dixit starts.',
     updateFailedToast: 'Update failed: {error}',
 
