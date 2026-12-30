@@ -63,6 +63,7 @@ Se il livello che usi non è quello consigliato, all'avvio Dixit te lo propone u
 - **In automatico:** quando inizia una call su Teams, Zoom o Meet Dixit parte da solo e mostra per 20 secondi un banner con **Annulla**, che butta la registrazione: la cartella va nel Cestino. Si ferma quando la call finisce. La riunione prende il titolo della call; se Dixit non riesce a leggerlo, si chiama «Riunione» seguita dal programma (per esempio «Riunione Teams»).
 - **A mano:** avvia e ferma la registrazione dalla finestra di Dixit o dal menu dell'icona. Se la avvii durante una call, Dixit la collega alla call e si ferma da solo quando finisce. Fuori da una call la nuova registrazione si chiama «Riunione».
 - Mentre registri vedi la trascrizione live. I nomi dei parlanti arrivano a fine riunione.
+- **Solo il tuo microfono:** se l'audio degli altri non arriva, all'inizio della registrazione Dixit ti avvisa con una notifica e continua a registrare la tua voce. Controlla il permesso **Registrazione schermo e audio di sistema** in **Impostazioni di Sistema › Privacy e sicurezza**.
 - **Google Meet nel browser:** per avere i nomi dei parlanti Dixit accende i sottotitoli di Meet a inizio call. Li vedi solo tu, non gli altri. Se li spegni, Dixit non li riaccende.
 - **Muto su Teams:** quando sei in muto nella call, Dixit non registra né trascrive la tua voce, e accanto al tempo di registrazione compare «Microfono in muto». Su Zoom e Meet il microfono viene registrato anche in muto.
 
@@ -76,7 +77,7 @@ L'icona di Dixit nella barra dei menu ha i comandi principali: **Avvia registraz
 
 ## Note durante la call
 
-Scrivi nel campo note e premi **Invio**: la nota resta agganciata al punto della trascrizione in cui l'hai scritta, anche se hai messo in pausa; compare dentro la trascrizione e aiuta il riassunto. Le note si modificano e si eliminano dalla vista della riunione.
+Scrivi nel campo note e premi **Invio**: la nota resta agganciata al punto della trascrizione in cui l'hai scritta, anche se hai messo in pausa; compare dentro la trascrizione e aiuta il riassunto. Per correggere o eliminare una nota passaci sopra con il mouse: si può fare mentre registri e, dopo, dalla vista della riunione.
 
 ## A fine call
 
@@ -92,7 +93,7 @@ Per dare un nome a un «Parlante X», rinominalo nel pannello dei parlanti: nell
 
 ## Ritrovare e gestire le riunioni
 
-- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli, nelle trascrizioni, nelle note e nei riassunti, con le parole in qualsiasi ordine.
+- **Cerca:** il campo **Cerca nelle riunioni**, nella barra a sinistra, cerca nei titoli, nelle trascrizioni, nelle note e nei riassunti, con le parole in qualsiasi ordine. Il clic su un risultato apre la riunione vicino al punto trovato; se le parole sono solo nel titolo o nel riassunto, la apre come sempre.
 - **Rinomina:** usa la matita sulla riga nella barra a sinistra, oppure clicca il titolo nella riunione. La cartella sul disco conserva il nome di prima.
 - **Eliminare:** prima di eliminare note, modelli o registrazioni da recuperare, Dixit chiede conferma.
 
@@ -115,7 +116,7 @@ Il server risponde solo dal tuo Mac; quello che l'agente fa poi con il testo dip
 
 ## Dove trovo i file
 
-Ogni riunione ha una cartella in `~/Documents/Dixit/<AAAA-MM-GG HH.MM Titolo>/` con l'audio, la trascrizione in Markdown con le tue note e i file che servono a Dixit. Il riassunto resta dentro Dixit: per portarlo altrove usa **Copia**.
+Ogni riunione ha una cartella in `~/Documents/Dixit/<AAAA-MM-GG HH.MM Titolo>/` con l'audio, la trascrizione in Markdown con le tue note e i file che servono a Dixit. Il riassunto resta dentro Dixit: per portarlo altrove usa **Copia**. Anche la trascrizione ha **Copia**, che riporta il nome di chi parla quando Dixit lo conosce.
 
 In **Impostazioni › Registrazioni** l'opzione **Salva le registrazioni audio** è accesa. Se la spegni Dixit non conserva l'audio: resta la trascrizione fatta dal vivo, e non potrai riascoltare né ritrascrivere quelle riunioni.
 

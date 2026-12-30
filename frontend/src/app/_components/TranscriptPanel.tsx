@@ -13,6 +13,7 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { MeetingNote, withNotes } from '@/lib/notes';
 import { t } from '@/i18n/recording';
+import { deleteRecordingNote, editRecordingNote } from '@/lib/recording-notes';
 
 /**
  * TranscriptPanel Component
@@ -147,6 +148,9 @@ export function TranscriptPanel({
             isStopping={isStopping}
             partial={partial}
             showConfidence={showConfidenceIndicator}
+            // Also after the stop: an edit still open then gets the core's refusal, not silence.
+            onEditNote={editRecordingNote}
+            onDeleteNote={deleteRecordingNote}
           />
         </div>
       )}
