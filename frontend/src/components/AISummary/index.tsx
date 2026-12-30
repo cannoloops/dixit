@@ -68,6 +68,7 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   const [isDragging, setIsDragging] = useState(false);
   const [dragStartBlock, setDragStartBlock] = useState<string | null>(null);
   const hiddenInputRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   // History management
   const [history, setHistory] = useState<Summary[]>([currentSummary]);
@@ -407,7 +408,9 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey)) {
         // Text fields outside the summary keep their own undo and copy.
-        if (e.target instanceof HTMLInputElement) return;
+        const el = e.target as HTMLElement;
+        if (el instanceof HTMLInputElement) return;
+        if ((el instanceof HTMLTextAreaElement || el.isContentEditable) && !rootRef.current?.contains(el)) return;
         if (e.key === 'z') {
           e.preventDefault();
           if (e.shiftKey) {
@@ -654,7 +657,7 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   }
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
 
       
       {selectedBlocks.length > 1 && (
