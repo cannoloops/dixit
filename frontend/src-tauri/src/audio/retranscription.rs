@@ -258,10 +258,18 @@ pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
         }
     }
 
-    // Fallback: scan folder for any file with an audio extension
+    // Fallback: scan folder for any file with an audio extension. Not the speaker tracks: each
+    // is one side of the call, and a transcript of one side would replace the live one (with
+    // «Salva le registrazioni audio» off they are the only audio in the folder).
     if let Ok(entries) = std::fs::read_dir(folder) {
         for entry in entries.flatten() {
             let path = entry.path();
+            if [crate::speakers::tracks::MIC_TRACK, crate::speakers::tracks::SYS_TRACK]
+                .iter()
+                .any(|track| path.file_name().is_some_and(|n| n == *track))
+            {
+                continue;
+            }
             if let Some(ext) = path.extension() {
                 let ext = ext.to_string_lossy().to_lowercase();
                 if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
@@ -1072,6 +1080,16 @@ mod tests {
         assert_ne!(segments[0].id, segments[1].id);
         assert!(segments[0].id.starts_with("transcript-"));
         assert!(segments[1].id.starts_with("transcript-"));
+    }
+
+    #[test]
+    fn the_speaker_tracks_are_not_the_meeting_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(crate::speakers::tracks::MIC_TRACK), b"fake").unwrap();
+        std::fs::write(dir.path().join(crate::speakers::tracks::SYS_TRACK), b"fake").unwrap();
+        assert!(find_audio_file(dir.path()).is_err(), "audio saving off: no final pass on one side of the call");
+        std::fs::write(dir.path().join("audio.mp4"), b"fake").unwrap();
+        assert!(find_audio_file(dir.path()).unwrap().ends_with("audio.mp4"));
     }
 
     #[test]

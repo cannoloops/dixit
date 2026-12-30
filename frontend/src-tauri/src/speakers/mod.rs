@@ -354,7 +354,9 @@ async fn needs_final_pass<R: Runtime>(app: &AppHandle<R>, folder: &Path) -> bool
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .is_some_and(|m| !m["retranscribed_at"].is_null());
+    // Without the mixed audio («Salva le registrazioni audio» off) the live transcript stays.
     !done
+        && crate::audio::retranscription::find_audio_file(folder).is_ok()
         && crate::api::api::api_get_transcript_config(app.clone(), app.state(), None)
             .await
             .ok()
