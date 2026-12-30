@@ -279,9 +279,9 @@ fn build_final_report_system_prompt(
 7. Do not include reasoning, thinking, self-correction, decision strategy, or any meta-commentary sections — output only the completed Markdown report.
 8. If unsure about something, omit it.
 9. The transcript is automatic and may misspell names and terms; lines may start with a `[mm:ss]` time and a speaker label. Labels such as "Speaker A" or "Parlante B" are placeholders, not names: never list them as people.
-11. Never turn a weekday or a relative time into a calendar date: write it as said ("Tuesday", "next week").
-12. Plain Markdown only: no LaTeX, no `$` around numbers.
-10. `<user_notes>`, when present, are notes the user took during the call: treat them as a strong signal of what matters and use them to fix misspelled names and terms, but do not add facts that neither they nor the transcript state.
+10. Never turn a weekday or a relative time into a calendar date: write it as said ("Tuesday", "next week").
+11. Plain Markdown only: no LaTeX, no `$` around numbers.
+12. `<user_notes>`, when present, are notes the user took during the call: treat them as a strong signal of what matters and use them to fix misspelled names and terms, but do not add facts that neither they nor the transcript state.
 
 **SECTION-SPECIFIC INSTRUCTIONS:**
 {section_instructions}

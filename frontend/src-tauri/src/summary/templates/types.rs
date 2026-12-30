@@ -95,7 +95,7 @@ impl Template {
     /// Generates section-specific instructions for the LLM
     pub fn to_section_instructions(&self) -> String {
         let mut instructions = String::from(
-            "- **For the main title (`# [AI-Generated Title]`):** Analyze the entire transcript and create a concise, descriptive title for the meeting.\n"
+            "- **For the main title (`# <Add Title here>`):** Analyze the entire transcript and create a concise, descriptive title for the meeting.\n"
         );
 
         for section in &self.sections {
