@@ -147,10 +147,31 @@ fn detect_vram_gb() -> f32 {
         }
     }
 
-    /// TODO: Vulkan VRAM detection
+    #[cfg(feature = "vulkan")]
+    {
+        // Vulkan (Windows): the device llama.cpp sees. An integrated GPU reports the share of
+        // system RAM it can use, so a laptop without a discrete GPU still gets a full offload.
+        if let Some(vram) = detect_vulkan_vram() {
+            eprintln!("Vulkan VRAM detected: {:.2} GB", vram);
+            return vram;
+        }
+        eprintln!("No Vulkan GPU found, using CPU only");
+        return 0.0;
+    }
 
     eprintln!("VRAM detection not available, using conservative estimate");
     4.0 // Conservative fallback
+}
+
+#[cfg(feature = "vulkan")]
+fn detect_vulkan_vram() -> Option<f32> {
+    use llama_cpp_2::{list_llama_ggml_backend_devices, LlamaBackendDeviceType};
+    list_llama_ggml_backend_devices()
+        .into_iter()
+        .filter(|d| matches!(d.device_type, LlamaBackendDeviceType::Gpu | LlamaBackendDeviceType::IntegratedGpu))
+        .inspect(|d| eprintln!("GPU: {} ({}), free {} MB", d.description, d.backend, d.memory_free / (1024 * 1024)))
+        .map(|d| d.memory_free as f32 / (1024.0 * 1024.0 * 1024.0))
+        .reduce(f32::max)
 }
 
 #[cfg(feature = "metal")]
@@ -333,8 +354,17 @@ impl ModelState {
         let model_params = LlamaModelParams::default().with_n_gpu_layers(gpu_layers);
         let model_params = pin!(model_params);
 
-        let model = LlamaModel::load_from_file(&self.backend, model_path.clone(), &model_params)
-            .with_context(|| format!("unable to load model at {:?}", model_path))?;
+        let model = match LlamaModel::load_from_file(&self.backend, model_path.clone(), &model_params) {
+            Ok(model) => model,
+            // A GPU that can't take the layers (driver, memory) must not cost the summary: CPU.
+            Err(e) if gpu_layers > 0 => {
+                eprintln!("⚠️ GPU load failed ({e}), retrying on CPU");
+                let cpu_params = pin!(LlamaModelParams::default().with_n_gpu_layers(0));
+                LlamaModel::load_from_file(&self.backend, model_path.clone(), &cpu_params)
+                    .with_context(|| format!("unable to load model at {:?}", model_path))?
+            }
+            Err(e) => return Err(e).with_context(|| format!("unable to load model at {:?}", model_path)),
+        };
 
         self.model = Some(model);
         self.model_path = Some(model_path);

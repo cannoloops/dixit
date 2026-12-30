@@ -11,6 +11,13 @@
 4. **Chiave dell'updater**:
    - privata in `~/.tauri/trascrivi.key`, senza password. Va fatto un backup: se si perde, i colleghi devono reinstallare a mano;
    - pubblica già inserita in `frontend/src-tauri/tauri.conf.json`.
+5. **Chiave dell'updater anche per Windows**: la stessa chiave privata va caricata come secret del repo, così la build Windows firma gli aggiornamenti:
+
+   ```bash
+   gh secret set TAURI_SIGNING_PRIVATE_KEY --repo cannoloops/dixit < ~/.tauri/trascrivi.key
+   ```
+
+   Senza il secret la release ha comunque l'installer Windows, ma su Windows non arrivano gli aggiornamenti automatici.
 
 ## Fare una release
 
@@ -47,6 +54,13 @@ Lo script:
 5. fa il commit `chore: versione 0.2.0` su `develop`, lo mergia in `main` e pusha i due branch;
 6. pubblica la release `v0.2.0` su `cannoloops/dixit` con dmg, `.app.tar.gz`, `.sig` e `latest.json`, con le note di `docs/release-notes.md`. Il tag punta al merge in `main`, cioè al codice compilato.
 
+**Windows.** Alla pubblicazione della release parte da sola la GitHub Action `build-windows.yml`, che in circa 25 minuti:
+1. compila Dixit per Windows alla versione del tag;
+2. aggiunge alla release `Dixit_<versione>_x64-setup.exe` e la sua firma `.exe.sig`;
+3. aggiunge la voce `windows-x86_64` a `latest.json`, accanto a quella del Mac.
+
+Finché non finisce, i Windows non vedono ancora l'aggiornamento; i Mac lo vedono subito. Se fallisce, si rilancia da Actions › Build and Test - Windows › Re-run.
+
 `scripts/release.sh 0.2.0 --dry-run` fa la stessa build senza notarizzazione, senza commit e senza pubblicare. Serve a verificare il bundle in locale.
 
 ### Note di build su questo Mac
@@ -62,6 +76,8 @@ Lo script:
 3. Al primo avvio scarica i modelli (circa 9 GB), poi l'onboarding chiede i permessi di Microfono, Audio di sistema e Accessibilità.
 4. In Teams imposta la lingua parlata su italiano.
 5. Gli aggiornamenti successivi arrivano da soli.
+
+**Su Windows:** scarica `Dixit_<versione>_x64-setup.exe` dalla stessa release e avvialo (non è firmato: SmartScreen › Ulteriori informazioni › Esegui comunque). L'avvio e lo stop automatici con le call Teams, Zoom e Meet funzionano anche su Windows, e l'audio di sistema prende tutte le app su qualsiasi dispositivo (anche Teams in cuffia). Restano solo su Mac i nomi e i sottotitoli da Teams e il pulsante per la trascrizione di Teams.
 
 Dixit convive con Meetily: dati in `~/Library/Application Support/com.vitomanuguerra.trascrivi`, registrazioni in `~/Documents/Dixit` (una cartella per riunione: `AAAA-MM-GG HH.MM titolo`).
 
