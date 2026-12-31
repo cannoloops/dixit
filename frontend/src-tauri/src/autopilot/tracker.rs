@@ -129,8 +129,9 @@ impl CallTracker {
 
     /// The session's recording ended on its own (audio errors closed the capture), not by the
     /// user: the call is still on, so it is started again after `START_RETRY`. Each restart is
-    /// a new meeting, so not for ever: `START_ATTEMPTS` losses in one call and it is left alone
-    /// (counted apart from the failed starts, which a recording that starts sets back to zero).
+    /// a new meeting, so not for ever: at the loss number `START_ATTEMPTS` of one call it is left
+    /// alone, which makes two restarts and three recordings at most (counted apart from the
+    /// failed starts, which a recording that starts sets back to zero).
     pub fn recording_lost(&mut self, now: Instant) {
         self.expecting_stop = true; // this stop is not the user's "no" either
         self.session = None;
