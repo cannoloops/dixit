@@ -268,6 +268,8 @@ fn is_table_separator(row: &str) -> bool {
 /// - no separator and a first row all in bold, followed by rows that are not: that row is the header;
 /// - no separator and a first row of data: the header is the one the template declares for the
 ///   section (English: used before the translation), else an empty one. Data never becomes a header.
+/// A table is as wide as its widest row (Markdown drops the cells beyond the header's): a header
+/// with fewer columns is not used, the bold one gets empty cells added.
 /// ponytail: rows are split on every `|`, escaped ones included, and code fences are not skipped.
 pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> String {
     let lines: Vec<&str> = markdown.lines().collect();
@@ -294,11 +296,12 @@ pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> Stri
             continue;
         }
         let rows = block.iter().filter(|row| !is_table_separator(row)).map(|row| row.to_string());
+        let columns = block.iter().filter(|row| !is_table_separator(row)).map(|row| table_cells(row).len()).max().unwrap_or(first.len());
         // The model also writes whole rows of data in bold: a header is a bold row followed by one that is not.
         let all_bold = |row: &str| table_cells(row).iter().all(|c| c.len() > 4 && c.starts_with("**") && c.ends_with("**"));
         if all_bold(block[0]) && block[1..].iter().any(|row| !is_table_separator(row) && !all_bold(row)) {
-            out.push(block[0].to_string());
-            out.push(separator(first.len()));
+            out.push(format!("{}{}", block[0].trim_end(), "  |".repeat(columns - first.len())));
+            out.push(separator(columns));
             out.extend(rows.skip(1));
             continue;
         }
@@ -306,10 +309,9 @@ pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> Stri
             .and_then(|t| t.sections.iter().find(|s| section.is_some_and(|h| s.title.eq_ignore_ascii_case(h))))
             .and_then(|s| s.item_format.as_deref().or(s.example_item_format.as_deref()))
             .and_then(|format| format.lines().next())
-            .filter(|header| is_row(header));
-        let header = declared.map_or_else(|| format!("|{}", "  |".repeat(first.len())), str::to_string);
-        out.push(separator(table_cells(&header).len()));
-        out.insert(out.len() - 1, header);
+            .filter(|header| is_row(header) && table_cells(header).len() == columns);
+        out.push(declared.map_or_else(|| format!("|{}", "  |".repeat(columns)), str::to_string));
+        out.push(separator(columns));
         out.extend(rows);
     }
     out.join("\n") + if markdown.ends_with('\n') { "\n" } else { "" }
@@ -924,6 +926,19 @@ mod tests {
         assert_eq!(old, "**Elementi di Azione**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Scrivere | Venerdì |\n");
         // no English text beside it: only the repair
         assert_eq!(saved_markdown_for_reading(&serde_json::json!({"markdown": "| **A** | **B** |\n| 1 | 2 |"})).unwrap(), "| **A** | **B** |\n| --- | --- |\n| 1 | 2 |");
+    }
+
+    #[test]
+    fn a_repaired_table_is_as_wide_as_its_widest_row() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        // the section declares three columns, the model wrote four: the declared header would hide the fourth
+        assert_eq!(
+            repair_tables("**Next Steps**\n\n| Rossi | Estimate | Friday | Urgent |\n| Bianchi | Test | Monday | Low |", Some(&template)),
+            "**Next Steps**\n\n|  |  |  |  |\n| --- | --- | --- | --- |\n| Rossi | Estimate | Friday | Urgent |\n| Bianchi | Test | Monday | Low |"
+        );
+        // a first row shorter than the others
+        assert_eq!(repair_tables("| Rossi | Stima |\n| Bianchi | Test | Lunedì |", None), "|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima |\n| Bianchi | Test | Lunedì |");
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| Bianchi | Test | Lunedì |", None), "| **Chi** | **Cosa** |  |\n| --- | --- | --- |\n| Bianchi | Test | Lunedì |");
     }
 
     /// A bold header is how a table is told from its data once the translation has dropped the separator.
