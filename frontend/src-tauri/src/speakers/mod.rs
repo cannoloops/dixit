@@ -628,15 +628,15 @@ mod tests {
         let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
         sqlx::query("CREATE TABLE meetings (id TEXT PRIMARY KEY, folder_path TEXT)").execute(&pool).await.unwrap();
         sqlx::query(
-            "CREATE TABLE summary_processes (meeting_id TEXT PRIMARY KEY, status TEXT, updated_at TEXT, end_time TEXT, \
-             error TEXT, result TEXT, result_backup TEXT, result_backup_timestamp TEXT)",
+            "CREATE TABLE summary_processes (meeting_id TEXT PRIMARY KEY, status TEXT, created_at TEXT, updated_at TEXT, \
+             start_time TEXT, end_time TEXT, error TEXT, result TEXT, result_backup TEXT, result_backup_timestamp TEXT)",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query("INSERT INTO meetings VALUES ('m1', ?)").bind(folder.to_string_lossy().as_ref()).execute(&pool).await.unwrap();
-        // What `start_summary` leaves when it returns: the generation is running.
-        sqlx::query("INSERT INTO summary_processes (meeting_id, status) VALUES ('m1', 'PENDING')").execute(&pool).await.unwrap();
+        // What `start_summary` does before it returns: from here the generation runs on its own.
+        SummaryProcessesRepository::create_or_reset_process(&pool, "m1", chrono::Utc::now()).await.unwrap();
         mark_post_call(&folder);
 
         let waiting = post_call_done_after_summary(&pool, &folder);

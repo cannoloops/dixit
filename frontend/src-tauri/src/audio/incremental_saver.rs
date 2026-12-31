@@ -615,7 +615,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_recovery_never_merges_over_a_whole_audio_and_leaves_no_half_file() {
+    async fn the_recovery_never_merges_over_a_whole_audio() {
         let temp_dir = tempdir().unwrap();
         let folder = temp_dir.path().join("Whole");
         std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
@@ -627,7 +627,9 @@ mod tests {
         assert_eq!(status.status, "success");
         assert_eq!(std::fs::read(folder.join("audio.mp4")).unwrap(), b"the whole recording");
 
-        // A merge that fails leaves neither audio.mp4 nor the file it was writing.
+        // A merge that fails leaves neither audio.mp4 nor the file it was writing. (ffmpeg makes
+        // no output at all here: a merge cut off halfway, the case the rename is for, cannot be
+        // staged in a test.)
         std::fs::remove_file(folder.join("audio.mp4")).unwrap();
         for piece in ["audio_chunk_000.mp4", "audio_chunk_001.mp4"] {
             std::fs::write(folder.join(".checkpoints").join(piece), b"not audio").unwrap();
