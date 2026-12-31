@@ -1832,6 +1832,9 @@ fn spawn_device_event_processor<R: Runtime>(
                         let (name, app, session) = (device_name.clone(), app.clone(), session.clone());
                         tokio::spawn(async move {
                             tokio::time::sleep(MIC_STALL).await; // a live stream delivers within this
+                            // Not over a fallback in progress (it would put the dead device back
+                            // on the good one), nor twice for two reconnections in a row.
+                            let Some(_swap) = MicSwap::take() else { return };
                             let still_ours = session.get_microphone_device().is_some_and(|d| d.name == name);
                             if !session_live(&session) || !still_ours || !session.mic_stream_stalled(std::time::Instant::now(), MIC_STALL) {
                                 return;
@@ -1853,6 +1856,24 @@ fn spawn_device_event_processor<R: Runtime>(
         }
         info!("[DEVICE_EVENTS] Background event processor stopped (channel closed)");
     });
+}
+
+/// The turn to change the microphone stream: one swap at a time (the fallback to the default
+/// and the reopening of a microphone that came back). Dropped on any return path, so a panic
+/// or an early return can't leave the flag stuck.
+struct MicSwap;
+
+impl MicSwap {
+    /// None: another swap is running.
+    fn take() -> Option<Self> {
+        MIC_SWAP_IN_PROGRESS.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok().map(|_| MicSwap)
+    }
+}
+
+impl Drop for MicSwap {
+    fn drop(&mut self) {
+        MIC_SWAP_IN_PROGRESS.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Disconnect fallback: swap the active mic to the system default input
@@ -1889,26 +1910,13 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         return;
     }
 
-    if MIC_SWAP_IN_PROGRESS
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
+    let Some(_guard) = MicSwap::take() else {
         info!(
             "[MIC_FALLBACK] Swap already in progress — skipping fallback for '{}'",
             disconnected_name
         );
         return;
-    }
-
-    // Guard that clears MIC_SWAP_IN_PROGRESS on any return path below so a
-    // panic or early return can't leave the flag stuck.
-    struct SwapGuard;
-    impl Drop for SwapGuard {
-        fn drop(&mut self) {
-            MIC_SWAP_IN_PROGRESS.store(false, Ordering::SeqCst);
-        }
-    }
-    let _guard = SwapGuard;
+    };
 
     info!(
         "[MIC_FALLBACK] Starting fallback from disconnected device '{}'",
@@ -2207,6 +2215,14 @@ pub(crate) mod tests {
         assert!(!only_the_microphone(true, true, "not_determined"), "macOS asks by itself");
         assert!(!only_the_microphone(false, false, "authorized"), "no system audio asked for");
         assert!(!only_the_microphone(false, false, "denied"));
+    }
+
+    #[test]
+    fn one_microphone_swap_at_a_time() {
+        let fallback = MicSwap::take().expect("no swap running");
+        assert!(MicSwap::take().is_none(), "a microphone that came back waits out the fallback");
+        drop(fallback);
+        assert!(MicSwap::take().is_some());
     }
 
     #[tokio::test]
