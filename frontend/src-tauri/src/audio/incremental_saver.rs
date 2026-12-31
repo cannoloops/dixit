@@ -16,6 +16,36 @@ fn concat_list_line(path: &Path) -> String {
     format!("file '{}'\n", path.display().to_string().replace('\'', "'\\''"))
 }
 
+/// Runs the ffmpeg concat of `pieces` into `merging`. At a piece it cannot open ffmpeg stops,
+/// exits with 0 and leaves out everything after it: that piece is taken off the list and the
+/// merge runs again, so a bad piece costs its own 30 seconds and not the rest of the call.
+fn concat_pieces(ffmpeg: &Path, list_file: &Path, mut pieces: Vec<PathBuf>, merging: &Path) -> std::io::Result<std::process::Output> {
+    loop {
+        std::fs::write(list_file, pieces.iter().map(|piece| concat_list_line(piece)).collect::<String>())?;
+        let mut command = std::process::Command::new(ffmpeg);
+        // Concat demuxer with copy codec: no re-encoding. `-safe 0` allows absolute paths.
+        command.args(["-f", "concat", "-safe", "0", "-i"]).arg(list_file).args(["-c", "copy", "-y"]).arg(merging);
+        // Hide console window on Windows to prevent CMD popup
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = command.output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let listed = pieces.len();
+        pieces.retain(|piece| !stderr.contains(&format!("Impossible to open '{}'", piece.display())));
+        if pieces.len() == listed {
+            return Ok(output);
+        }
+        error!("{} unreadable audio piece(s) left out of {}: about 30 seconds lost each", listed - pieces.len(), merging.display());
+        if pieces.is_empty() {
+            return Err(std::io::Error::other("no readable audio piece"));
+        }
+    }
+}
+
 /// Audio data without device type (we only store mixed audio)
 #[derive(Clone)]
 struct AudioData {
@@ -176,7 +206,7 @@ impl IncrementalAudioSaver {
 
         // Create concat list file for FFmpeg
         let list_file = self.checkpoints_dir.join("concat_list.txt");
-        let mut list_content = String::new();
+        let mut pieces = Vec::new();
 
         for i in 0..self.checkpoint_count {
             let checkpoint_path = self.checkpoints_dir
@@ -188,40 +218,19 @@ impl IncrementalAudioSaver {
             }
 
             // Use absolute path for FFmpeg (required for safe mode)
-            let abs_path = checkpoint_path.canonicalize()?;
-            list_content.push_str(&concat_list_line(&abs_path));
+            pieces.push(checkpoint_path.canonicalize()?);
         }
-
-        std::fs::write(&list_file, list_content)?;
 
         let ffmpeg_path = find_ffmpeg_path()
             .ok_or_else(|| anyhow!("FFmpeg not found. Please install FFmpeg to finalize recordings."))?;
         info!("Using FFmpeg at: {:?}", ffmpeg_path);
 
-        // Run FFmpeg concat command
-        // Using concat demuxer with copy codec for fast merging (no re-encoding)
-        
         let merging = merging_file(output);
-        let mut command = std::process::Command::new(ffmpeg_path);
-        
-        command.args(&[
-            "-f", "concat",          // Use concat demuxer
-            "-safe", "0",            // Allow absolute paths
-            "-i", list_file.to_str().unwrap(),
-            "-c", "copy",            // Copy codec - no re-encoding!
-            "-y",                    // Overwrite output file
-            merging.to_str().unwrap()
-        ]);
-
-        // Hide console window on Windows to prevent CMD popup during finalization
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            command.creation_flags(CREATE_NO_WINDOW);
+        let ffmpeg_output = concat_pieces(&ffmpeg_path, &list_file, pieces, &merging);
+        if ffmpeg_output.is_err() {
+            let _ = std::fs::remove_file(&merging);
         }
-
-        let ffmpeg_output = command.output()?;
+        let ffmpeg_output = ffmpeg_output?;
 
         if !ffmpeg_output.status.success() {
             let _ = std::fs::remove_file(&merging);
@@ -400,16 +409,12 @@ async fn recover_audio(
 
     // Create FFmpeg concat file
     let concat_file_path = checkpoints_dir.join("concat_list.txt");
-    let mut concat_content = String::new();
+    let mut pieces = Vec::new();
 
     for entry in &checkpoint_files {
-        let path = entry.path().canonicalize()
-            .map_err(|e| format!("Failed to canonicalize path: {}", e))?;
-        concat_content.push_str(&concat_list_line(&path));
+        pieces.push(entry.path().canonicalize()
+            .map_err(|e| format!("Failed to canonicalize path: {}", e))?);
     }
-
-    std::fs::write(&concat_file_path, concat_content)
-        .map_err(|e| format!("Failed to write concat file: {}", e))?;
 
     // Run FFmpeg to merge chunks
     let output_path = folder_path.join("audio.mp4");
@@ -422,26 +427,7 @@ async fn recover_audio(
         .ok_or_else(|| "FFmpeg not found. Please install FFmpeg to recover audio.".to_string())?;
     info!("Using FFmpeg at: {:?}", ffmpeg_path);
 
-    let mut command = std::process::Command::new(ffmpeg_path);
-
-    command.args(&[
-        "-f", "concat",
-        "-safe", "0",
-        "-i", concat_file_path.to_str().unwrap(),
-        "-c", "copy",
-        "-y", // Overwrite if exists
-        merging.to_str().ok_or("Invalid output path")?
-    ]);
-
-    // Hide console window on Windows
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut ffmpeg_result = command.output();
+    let mut ffmpeg_result = concat_pieces(&ffmpeg_path, &concat_file_path, pieces, &merging);
     if matches!(&ffmpeg_result, Ok(output) if output.status.success()) {
         if let Err(e) = std::fs::rename(&merging, &output_path) {
             ffmpeg_result = Err(e);
@@ -612,6 +598,26 @@ mod tests {
             .unwrap();
         assert_eq!(status.status, "success", "{}", status.message);
         assert!(meeting_folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_piece_costs_its_own_seconds_not_the_rest_of_the_call() {
+        let Some(ffmpeg) = find_ffmpeg_path() else { return };
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Bad piece");
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        let mut saver = IncrementalAudioSaver::new(folder.clone(), 48000).unwrap();
+        add_half_seconds(&mut saver, 180); // three pieces on disk
+        let pieces = folder.join(".checkpoints");
+        let one_piece = std::fs::metadata(pieces.join("audio_chunk_000.mp4")).unwrap().len();
+        std::fs::write(pieces.join("audio_chunk_001.mp4"), vec![7u8; 3000]).unwrap();
+
+        let status = recover_audio(folder.to_string_lossy().into_owned(), 48000).await.unwrap();
+        assert_eq!(status.status, "success", "{}", status.message);
+        // The piece after the bad one is in: ffmpeg alone stops at the bad one and keeps only the first.
+        let merged = std::fs::metadata(folder.join("audio.mp4")).unwrap().len();
+        assert!(merged > one_piece * 3 / 2, "merged {merged} bytes, one piece {one_piece}");
+        let _ = ffmpeg;
     }
 
     #[tokio::test]
