@@ -255,7 +255,16 @@ fn italian_section_titles(english: &str, translated: &str, template: &Template) 
 fn table_cells(row: &str) -> Vec<&str> {
     let row = row.trim();
     let row = row.strip_prefix('|').unwrap_or(row);
-    row.strip_suffix('|').unwrap_or(row).split('|').map(str::trim).collect()
+    let row = row.strip_suffix('|').unwrap_or(row);
+    // `\|` is a pipe inside a cell, not the end of it
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (at, _) in row.match_indices('|').filter(|(at, _)| !row[..*at].ends_with('\\')) {
+        cells.push(row[start..at].trim());
+        start = at + 1;
+    }
+    cells.push(row[start..].trim());
+    cells
 }
 
 fn is_table_separator(row: &str) -> bool {
@@ -270,7 +279,7 @@ fn is_table_separator(row: &str) -> bool {
 ///   section (English: used before the translation), else an empty one. Data never becomes a header.
 /// A table is as wide as its widest row (Markdown drops the cells beyond the header's): a header
 /// with fewer columns is not used, the bold one gets empty cells added.
-/// ponytail: rows are split on every `|`, escaped ones included, and code fences are not skipped.
+/// ponytail: code fences are not skipped.
 pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> String {
     let lines: Vec<&str> = markdown.lines().collect();
     let is_row = |line: &str| line.trim_start().starts_with('|');
@@ -939,6 +948,13 @@ mod tests {
         // a first row shorter than the others
         assert_eq!(repair_tables("| Rossi | Stima |\n| Bianchi | Test | Lunedì |", None), "|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima |\n| Bianchi | Test | Lunedì |");
         assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| Bianchi | Test | Lunedì |", None), "| **Chi** | **Cosa** |  |\n| --- | --- | --- |\n| Bianchi | Test | Lunedì |");
+    }
+
+    #[test]
+    fn an_escaped_pipe_is_not_a_column() {
+        let valid = "| **Regola** | **Tipo** |\n| --- | --- |\n| A \\| B | Vincolo |";
+        assert_eq!(repair_tables(valid, None), valid);
+        assert_eq!(repair_tables("| A \\| B | Vincolo |\n| C | Regola |", None), "|  |  |\n| --- | --- |\n| A \\| B | Vincolo |\n| C | Regola |");
     }
 
     /// A bold header is how a table is told from its data once the translation has dropped the separator.
