@@ -390,6 +390,18 @@ impl RecordingSaver {
     /// # Arguments
     /// * `app` - Tauri app handle for emitting events
     /// * `recording_duration` - Actual recording duration in seconds (from RecordingState)
+    /// Writes in `metadata.json` that the recording stopped now, even if its audio could not
+    /// be put together (disk full): the pieces are merged at the next start.
+    fn mark_stopped(&self, recording_duration: Option<f64>) {
+        let (Some(folder), Some(mut metadata)) = (&self.meeting_folder, self.metadata.clone()) else { return };
+        metadata.status = "completed".to_string();
+        metadata.completed_at = Some(chrono::Utc::now().to_rfc3339());
+        metadata.duration_seconds = recording_duration;
+        if let Err(e) = self.write_metadata(folder, &metadata) {
+            error!("❌ Stop instant not written in the metadata: {}", e);
+        }
+    }
+
     pub async fn stop_and_save<R: Runtime>(
         &mut self,
         app: &AppHandle<R>,
@@ -424,6 +436,9 @@ impl RecordingSaver {
                 }
                 Err(e) => {
                     error!("❌ Failed to finalize incremental saver: {}", e);
+                    // The recording did stop, now: without this instant every resume took its
+                    // own start for the stop and wrote a new summary over the one already there.
+                    self.mark_stopped(recording_duration);
                     return Err(format!("Failed to finalize audio: {}", e));
                 }
             }
@@ -535,6 +550,28 @@ mod tests {
             sequence_id,
             speaker: None,
         }
+    }
+
+    #[test]
+    fn a_stop_that_could_not_put_the_audio_together_still_writes_when_it_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut saver = RecordingSaver::new();
+        saver.meeting_folder = Some(folder.path().to_path_buf());
+        saver.metadata = Some(
+            serde_json::from_value(serde_json::json!({
+                "version": "1.0", "meeting_id": null, "meeting_name": "SAL", "created_at": "2026-12-30T10:00:00+00:00",
+                "completed_at": null, "duration_seconds": null, "devices": { "microphone": null, "system_audio": null },
+                "audio_file": "audio.mp4", "transcript_file": "transcripts.json", "sample_rate": 48000, "status": "recording"
+            }))
+            .unwrap(),
+        );
+        let before = chrono::Utc::now();
+        saver.mark_stopped(Some(61.5));
+        let written: MeetingMetadata =
+            serde_json::from_str(&std::fs::read_to_string(folder.path().join("metadata.json")).unwrap()).unwrap();
+        assert_eq!((written.status.as_str(), written.duration_seconds), ("completed", Some(61.5)));
+        let stopped = chrono::DateTime::parse_from_rfc3339(&written.completed_at.unwrap()).unwrap();
+        assert!(stopped >= before - chrono::Duration::seconds(1), "the resume compares the summary with this instant");
     }
 
     #[test]

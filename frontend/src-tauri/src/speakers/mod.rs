@@ -411,15 +411,16 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// When the recording in `folder` stopped (`completed_at` of its metadata; now if unknown).
+/// When the recording in `folder` stopped (`completed_at` of its metadata).
 /// The automatic summary of a resumed meeting is skipped when a summary was started after this
 /// instant: with "now" every resume wrote a new summary over the one the user had edited.
+/// Unknown: the beginning of time, so that any summary the meeting has is kept.
 fn stopped_at(folder: &Path) -> chrono::DateTime<chrono::Utc> {
     std::fs::read_to_string(folder.join("metadata.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|m| chrono::DateTime::parse_from_rfc3339(m["completed_at"].as_str()?).ok())
-        .map_or_else(chrono::Utc::now, |t| t.with_timezone(&chrono::Utc))
+        .map_or(chrono::DateTime::UNIX_EPOCH, |t| t.with_timezone(&chrono::Utc))
 }
 
 async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
@@ -566,7 +567,9 @@ mod tests {
         // What `after_final_transcript` compares: a summary of that afternoon is after the stop.
         assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stop);
         std::fs::write(folder.path().join("metadata.json"), r#"{"status":"recording"}"#).unwrap();
-        assert!(chrono::Utc::now() - stopped_at(folder.path()) < chrono::Duration::seconds(5), "unknown: now, as before");
+        // Unknown: no summary the meeting has can be "before the stop", so none is written over.
+        assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stopped_at(folder.path()));
+        assert!(stopped_at(folder.path()) < chrono::Utc::now() - chrono::Duration::days(365));
     }
 
     #[test]
