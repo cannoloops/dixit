@@ -264,7 +264,7 @@ pub fn listen_for_stops<R: Runtime>(app: &AppHandle<R>) {
             attribute_and_release(&app, &folder, busy, final_ok).await;
             // Dixit: the summary starts only on the final, attributed transcript.
             crate::summary::auto::after_final_transcript(&app, &folder, stopped_at).await;
-            post_call_done(&folder);
+            finish_post_call(&app, folder);
         });
     });
 }
@@ -294,6 +294,25 @@ fn post_call_done(folder: &Path) {
         return;
     }
     let _ = std::fs::remove_file(folder.join(POST_CALL_FILE));
+}
+
+/// `after_final_transcript` only starts the summary, which then runs on its own: the marker goes
+/// when that generation is over (done, failed or cancelled), not when it starts. Dixit closed
+/// meanwhile leaves the marker, and the next start writes the summary that was cut off.
+async fn post_call_done_after_summary(pool: &sqlx::SqlitePool, folder: &Path) {
+    let running = "SELECT COUNT(*) FROM summary_processes p JOIN meetings m ON m.id = p.meeting_id \
+                   WHERE m.folder_path = ? AND LOWER(p.status) IN ('pending', 'processing')";
+    // A database that does not answer counts as running: at worst one resume more.
+    while sqlx::query_scalar::<_, i64>(running).bind(folder.to_string_lossy().as_ref()).fetch_one(pool).await.unwrap_or(1) > 0 {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    post_call_done(folder);
+}
+
+/// On its own task: the caller's marks («summary on its way», folder in use) end with it.
+fn finish_post_call<R: Runtime>(app: &AppHandle<R>, folder: PathBuf) {
+    let pool = pool(app);
+    tauri::async_runtime::spawn(async move { post_call_done_after_summary(&pool, &folder).await });
 }
 
 /// Counts one more resume of `folder`. False: tried enough, it is left as it is (the marker
@@ -392,15 +411,16 @@ pub fn resume_interrupted<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// When the recording in `folder` stopped (`completed_at` of its metadata; now if unknown).
+/// When the recording in `folder` stopped (`completed_at` of its metadata).
 /// The automatic summary of a resumed meeting is skipped when a summary was started after this
 /// instant: with "now" every resume wrote a new summary over the one the user had edited.
+/// Unknown: the beginning of time, so that any summary the meeting has is kept.
 fn stopped_at(folder: &Path) -> chrono::DateTime<chrono::Utc> {
     std::fs::read_to_string(folder.join("metadata.json"))
         .ok()
         .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
         .and_then(|m| chrono::DateTime::parse_from_rfc3339(m["completed_at"].as_str()?).ok())
-        .map_or_else(chrono::Utc::now, |t| t.with_timezone(&chrono::Utc))
+        .map_or(chrono::DateTime::UNIX_EPOCH, |t| t.with_timezone(&chrono::Utc))
 }
 
 async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
@@ -416,7 +436,7 @@ async fn resume_one<R: Runtime>(app: &AppHandle<R>, folder: &Path, busy: Busy) {
     set_phase(folder, Phase::Speakers);
     attribute_and_release(app, folder, busy, final_ok).await;
     crate::summary::auto::after_final_transcript(app, folder, resumed_at).await;
-    post_call_done(folder);
+    finish_post_call(app, folder.to_path_buf());
 }
 
 /// A crashed recording whose audio was just recovered: the same work as after a stop, as soon
@@ -547,7 +567,9 @@ mod tests {
         // What `after_final_transcript` compares: a summary of that afternoon is after the stop.
         assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stop);
         std::fs::write(folder.path().join("metadata.json"), r#"{"status":"recording"}"#).unwrap();
-        assert!(chrono::Utc::now() - stopped_at(folder.path()) < chrono::Duration::seconds(5), "unknown: now, as before");
+        // Unknown: no summary the meeting has can be "before the stop", so none is written over.
+        assert!(chrono::DateTime::parse_from_rfc3339("2026-12-29T15:00:00+00:00").unwrap() >= stopped_at(folder.path()));
+        assert!(stopped_at(folder.path()) < chrono::Utc::now() - chrono::Duration::days(365));
     }
 
     #[test]
@@ -594,6 +616,39 @@ mod tests {
         assert!(another_resume(&folder) && another_resume(&folder) && another_resume(&folder));
         assert!(!another_resume(&folder));
         assert!(!another_resume(&folder), "and the count does not start again");
+    }
+
+    #[tokio::test]
+    async fn the_marker_stays_until_the_summary_is_over_so_a_quit_meanwhile_is_resumed() {
+        use crate::database::repositories::summary::SummaryProcessesRepository;
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("2026-12-30 10.00 SAL");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("transcripts.json"), "{}").unwrap();
+        let pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE meetings (id TEXT PRIMARY KEY, folder_path TEXT)").execute(&pool).await.unwrap();
+        sqlx::query(
+            "CREATE TABLE summary_processes (meeting_id TEXT PRIMARY KEY, status TEXT, created_at TEXT, updated_at TEXT, \
+             start_time TEXT, end_time TEXT, error TEXT, result TEXT, result_backup TEXT, result_backup_timestamp TEXT)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO meetings VALUES ('m1', ?)").bind(folder.to_string_lossy().as_ref()).execute(&pool).await.unwrap();
+        // What `start_summary` does before it returns: from here the generation runs on its own.
+        SummaryProcessesRepository::create_or_reset_process(&pool, "m1", chrono::Utc::now()).await.unwrap();
+        mark_post_call(&folder);
+
+        let waiting = post_call_done_after_summary(&pool, &folder);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(300), waiting).await.is_err(), "still generating");
+        // Dixit closed here. The next start closes the cut-off summary and finds the meeting.
+        assert_eq!(SummaryProcessesRepository::close_interrupted(&pool).await.unwrap(), 1);
+        assert_eq!(interrupted_meetings(root.path()), vec![folder.clone()]);
+
+        // The resume starts the summary again; this time it ends (the same for failed or cancelled).
+        sqlx::query("UPDATE summary_processes SET status = 'completed'").execute(&pool).await.unwrap();
+        post_call_done_after_summary(&pool, &folder).await;
+        assert!(interrupted_meetings(root.path()).is_empty(), "finished: not resumed again");
     }
 
     #[tokio::test]
