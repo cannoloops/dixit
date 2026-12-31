@@ -155,11 +155,7 @@ impl IncrementalAudioSaver {
 
         // Merge all checkpoints using FFmpeg concat
         let final_audio_path = self.meeting_folder.join("audio.mp4");
-        if let Err(e) = self.merge_checkpoints(&final_audio_path).await {
-            // A half-written file would be taken for the recording by the final pass.
-            let _ = std::fs::remove_file(&final_audio_path);
-            return Err(e);
-        }
+        self.merge_checkpoints(&final_audio_path).await?;
 
         // Clean up checkpoints directory
         info!("Cleaning up {} checkpoint files", self.checkpoint_count);
@@ -205,6 +201,7 @@ impl IncrementalAudioSaver {
         // Run FFmpeg concat command
         // Using concat demuxer with copy codec for fast merging (no re-encoding)
         
+        let merging = merging_file(output);
         let mut command = std::process::Command::new(ffmpeg_path);
         
         command.args(&[
@@ -213,7 +210,7 @@ impl IncrementalAudioSaver {
             "-i", list_file.to_str().unwrap(),
             "-c", "copy",            // Copy codec - no re-encoding!
             "-y",                    // Overwrite output file
-            output.to_str().unwrap()
+            merging.to_str().unwrap()
         ]);
 
         // Hide console window on Windows to prevent CMD popup during finalization
@@ -227,10 +224,12 @@ impl IncrementalAudioSaver {
         let ffmpeg_output = command.output()?;
 
         if !ffmpeg_output.status.success() {
+            let _ = std::fs::remove_file(&merging);
             let stderr = String::from_utf8_lossy(&ffmpeg_output.stderr);
             error!("FFmpeg merge failed: {}", stderr);
             return Err(anyhow!("FFmpeg concat failed: {}", stderr));
         }
+        std::fs::rename(&merging, output)?;
 
         // Verify output file was created
         if !output.exists() {
@@ -274,16 +273,26 @@ pub async fn recover_audio_from_checkpoints<R: tauri::Runtime>(
     meeting_folder: String,
     sample_rate: u32,
 ) -> Result<AudioRecoveryStatus, String> {
-    let recovered = recover_audio(meeting_folder.clone(), sample_rate).await?;
-    let folder = PathBuf::from(meeting_folder);
-    if recovered.status == "success" {
+    let folder = PathBuf::from(&meeting_folder);
+    // Already whole (stopped cleanly, pieces not cleaned up yet): nothing is merged over it and
+    // its stop instant stays.
+    let whole = folder.join("audio.mp4").exists();
+    let recovered = recover_audio(meeting_folder, sample_rate).await?;
+    if recovered.status == "success" && !whole {
         mark_recovered(&folder);
         crate::speakers::finish_recovered(&app, folder);
-    } else if recovered.status == "none" && folder.join("audio.mp4").exists() && crate::speakers::post_call_pending(&folder) {
+    } else if whole && crate::speakers::post_call_pending(&folder) {
         // Stopped cleanly, the row is being saved only now: its post-call work starts with it.
         crate::speakers::finish_recovered(&app, folder);
     }
     Ok(recovered)
+}
+
+/// Where ffmpeg writes a merge: `audio.mp4` appears only whole, by a rename at the end. A merge
+/// that fails halfway (disk full) leaves no half file to be taken for the recording, and never
+/// touches an `audio.mp4` already there.
+fn merging_file(output: &Path) -> PathBuf {
+    output.with_file_name(".audio.merging.mp4")
 }
 
 fn has_checkpoints(folder: &Path) -> bool {
@@ -308,9 +317,6 @@ pub(crate) async fn merge_left_checkpoints(folder: &Path) -> bool {
     let merged = recover_audio(folder.to_string_lossy().to_string(), 0).await.is_ok_and(|r| r.status == "success");
     if merged {
         let _ = std::fs::remove_dir_all(folder.join(".checkpoints"));
-    } else {
-        // Whatever ffmpeg wrote before failing is not the recording.
-        let _ = std::fs::remove_file(folder.join("audio.mp4"));
     }
     merged
 }
@@ -379,6 +385,19 @@ async fn recover_audio(
 
     info!("Found {} checkpoint files, estimated duration: {:.2}s", chunk_count, estimated_duration);
 
+    // Already whole: the pieces are leftovers (maybe being removed right now), and a merge of
+    // what is left of them must not take its place.
+    let whole = folder_path.join("audio.mp4");
+    if whole.exists() {
+        return Ok(AudioRecoveryStatus {
+            status: "success".to_string(),
+            chunk_count,
+            estimated_duration_seconds: estimated_duration,
+            audio_file_path: Some(whole.to_string_lossy().to_string()),
+            message: "Audio already merged".to_string(),
+        });
+    }
+
     // Create FFmpeg concat file
     let concat_file_path = checkpoints_dir.join("concat_list.txt");
     let mut concat_content = String::new();
@@ -397,6 +416,7 @@ async fn recover_audio(
     let output_path_str = output_path.to_str()
         .ok_or("Invalid output path")?
         .to_string();
+    let merging = merging_file(&output_path);
 
     let ffmpeg_path = find_ffmpeg_path()
         .ok_or_else(|| "FFmpeg not found. Please install FFmpeg to recover audio.".to_string())?;
@@ -410,7 +430,7 @@ async fn recover_audio(
         "-i", concat_file_path.to_str().unwrap(),
         "-c", "copy",
         "-y", // Overwrite if exists
-        &output_path_str
+        merging.to_str().ok_or("Invalid output path")?
     ]);
 
     // Hide console window on Windows
@@ -421,7 +441,13 @@ async fn recover_audio(
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let ffmpeg_result = command.output();
+    let mut ffmpeg_result = command.output();
+    if matches!(&ffmpeg_result, Ok(output) if output.status.success()) {
+        if let Err(e) = std::fs::rename(&merging, &output_path) {
+            ffmpeg_result = Err(e);
+        }
+    }
+    let _ = std::fs::remove_file(&merging); // whatever a failed merge wrote
 
     match ffmpeg_result {
         Ok(output) if output.status.success() => {
@@ -586,6 +612,30 @@ mod tests {
             .unwrap();
         assert_eq!(status.status, "success", "{}", status.message);
         assert!(meeting_folder.join("audio.mp4").exists());
+    }
+
+    #[tokio::test]
+    async fn the_recovery_never_merges_over_a_whole_audio_and_leaves_no_half_file() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Whole");
+        std::fs::create_dir_all(folder.join(".checkpoints")).unwrap();
+        let mut saver = IncrementalAudioSaver::new(folder.clone(), 48000).unwrap();
+        add_half_seconds(&mut saver, 120); // two pieces on disk
+        // Stopped cleanly, the pieces not cleaned up yet: the recovery dialog asks to recover.
+        std::fs::write(folder.join("audio.mp4"), b"the whole recording").unwrap();
+        let status = recover_audio(folder.to_string_lossy().into_owned(), 48000).await.unwrap();
+        assert_eq!(status.status, "success");
+        assert_eq!(std::fs::read(folder.join("audio.mp4")).unwrap(), b"the whole recording");
+
+        // A merge that fails leaves neither audio.mp4 nor the file it was writing.
+        std::fs::remove_file(folder.join("audio.mp4")).unwrap();
+        for piece in ["audio_chunk_000.mp4", "audio_chunk_001.mp4"] {
+            std::fs::write(folder.join(".checkpoints").join(piece), b"not audio").unwrap();
+        }
+        let status = recover_audio(folder.to_string_lossy().into_owned(), 48000).await.unwrap();
+        assert_eq!(status.status, "failed", "{}", status.message);
+        assert!(!folder.join("audio.mp4").exists() && !merging_file(&folder.join("audio.mp4")).exists());
+        assert!(audio_in_pieces(&folder), "still to merge, at the next start");
     }
 
     #[test]
