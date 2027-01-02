@@ -13,6 +13,7 @@ import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { MeetingNote, withNotes } from '@/lib/notes';
 import { t } from '@/i18n/recording';
+import { deleteRecordingNote, editRecordingNote } from '@/lib/recording-notes';
 
 /**
  * TranscriptPanel Component
@@ -85,7 +86,7 @@ export function TranscriptPanel({
       {showToolbar && (
         <div className="sticky top-0 z-10 flex h-11 shrink-0 items-center gap-3 border-b border-border bg-background px-6">
           {isRecording && (
-            <h1 className="min-w-0 truncate font-display text-sm font-semibold">{meetingTitle}</h1>
+            <h1 className="min-w-0 truncate font-display text-sm font-semibold">{meetingTitle === '+ New Call' ? t('defaultTitle') : meetingTitle}</h1>
           )}
           <div className="ml-auto flex items-center gap-1">
             {transcripts.length > 0 && (
@@ -122,7 +123,7 @@ export function TranscriptPanel({
           <PermissionWarning
             hasMicrophone={hasMicrophone}
             hasSystemAudio={hasSystemAudio}
-            onRecheck={checkPermissions}
+            onRecheck={() => checkPermissions()}
             isRechecking={isChecking}
           />
         </div>
@@ -147,6 +148,9 @@ export function TranscriptPanel({
             isStopping={isStopping}
             partial={partial}
             showConfidence={showConfidenceIndicator}
+            // Also after the stop: an edit still open then gets the core's refusal, not silence.
+            onEditNote={editRecordingNote}
+            onDeleteNote={deleteRecordingNote}
           />
         </div>
       )}

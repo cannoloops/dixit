@@ -65,7 +65,7 @@ export function SetupOverviewStep() {
                           <button
                             type="button"
                             aria-label={t('summaryInfoLabel')}
-                            className="rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
+                            className="rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
                           >
                             <Info className="h-4 w-4" />
                           </button>

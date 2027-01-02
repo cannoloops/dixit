@@ -4,6 +4,8 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import Analytics from '@/lib/analytics';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
+import { readPinnedSummaryLanguageDefault } from '@/lib/summary-language-preferences';
+import { userError } from '@/lib/userError';
 import { t } from '@/i18n/recording';
 
 export interface AudioFileInfo {
@@ -36,6 +38,8 @@ export type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | '
 export interface UseImportAudioOptions {
   onComplete?: (result: ImportResult) => void;
   onError?: (error: string) => void;
+  /** An import this view did not start has finished (an agent's `transcribe_file`). */
+  onBackgroundComplete?: () => void;
 }
 
 export interface UseImportAudioReturn {
@@ -54,13 +58,14 @@ export interface UseImportAudioReturn {
     model?: string | null,
     provider?: string | null
   ) => Promise<void>;
-  cancelImport: () => Promise<void>;
+  cancelImport: () => Promise<boolean>;
   reset: () => void;
 }
 
 export function useImportAudio({
   onComplete,
   onError,
+  onBackgroundComplete,
 }: UseImportAudioOptions = {}): UseImportAudioReturn {
   const [status, setStatus] = useState<ImportStatus>('idle');
   const [fileInfo, setFileInfo] = useState<AudioFileInfo | null>(null);
@@ -72,6 +77,12 @@ export function useImportAudio({
   const onErrorRef = useRef(onError);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
+  const onBackgroundCompleteRef = useRef(onBackgroundComplete);
+  useEffect(() => { onBackgroundCompleteRef.current = onBackgroundComplete; }, [onBackgroundComplete]);
+
+  // Import events carry no source, and an agent's `transcribe_file` sends them too. Imports never
+  // overlap: these are ours only between our start and our end.
+  const isMineRef = useRef(false);
 
   // Cancellation guard: prevents late events from updating state after cancel
   const isCancelledRef = useRef(false);
@@ -86,7 +97,7 @@ export function useImportAudio({
       const unlistenProgress = await listen<ImportProgress>(
         'import-progress',
         (event) => {
-          if (isCancelledRef.current) return;
+          if (isCancelledRef.current || !isMineRef.current) return;
           setProgress(event.payload);
           setStatus('processing');
         }
@@ -102,6 +113,8 @@ export function useImportAudio({
         'import-complete',
         async (event) => {
           if (isCancelledRef.current) return;
+          if (!isMineRef.current) return onBackgroundCompleteRef.current?.();
+          isMineRef.current = false;
 
           await Analytics.track('import_audio_completed', {
             success: 'true',
@@ -133,7 +146,8 @@ export function useImportAudio({
       const unlistenError = await listen<ImportError>(
         'import-error',
         async (event) => {
-          if (isCancelledRef.current) return;
+          if (isCancelledRef.current || !isMineRef.current) return;
+          isMineRef.current = false;
 
           await Analytics.trackError('import_audio_failed', event.payload.error);
 
@@ -212,6 +226,7 @@ export function useImportAudio({
       provider?: string | null
     ) => {
       isCancelledRef.current = false;
+      isMineRef.current = true;
       setStatus('processing');
       setError(null);
       setProgress(null);
@@ -233,10 +248,13 @@ export function useImportAudio({
           language: language || null,
           model: model || null,
           provider: provider || null,
+          // The automatic summary starts before «import-complete»: it needs the pinned language now.
+          summaryLanguage: readPinnedSummaryLanguageDefault(),
         });
       } catch (err: any) {
+        isMineRef.current = false;
         setStatus('error');
-        const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || t('importStartFailed'));
+        const errorMsg = userError(err);
         setError(errorMsg);
 
         await Analytics.trackError('import_audio_failed', errorMsg);
@@ -252,10 +270,14 @@ export function useImportAudio({
     isCancelledRef.current = true;
     try {
       await invoke('cancel_import_command');
+      isMineRef.current = false;
       setStatus('idle');
       setProgress(null);
+      return true;
     } catch (err: any) {
       console.error('Failed to cancel import:', err);
+      isCancelledRef.current = false; // l'import continua: i suoi eventi tornano a contare
+      return false;
     }
   }, []);
 

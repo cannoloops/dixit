@@ -93,7 +93,14 @@ function DownloadToastContent({
         ) : (
           <>
             {/* Progress bar */}
-            <div className="mb-1.5 h-1.5 w-full overflow-hidden rounded-sm bg-muted">
+            <div
+              role="progressbar"
+              aria-label={download.displayName}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(download.progress)}
+              className="mb-1.5 h-1.5 w-full overflow-hidden rounded-sm bg-muted"
+            >
               <div
                 className="h-full bg-primary transition-[width] duration-200"
                 style={{ width: `${download.progress}%` }}

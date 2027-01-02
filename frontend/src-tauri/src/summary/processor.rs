@@ -212,8 +212,178 @@ fn translation_system_prompt(target_language: &str) -> String {
 3. Do NOT translate: proper nouns (names of people, products, companies), code identifiers, file paths, URLs, numeric values, or text inside backticks.
 4. Do not add commentary or explanation. Output ONLY the translated Markdown.
 5. If a technical term has no standard translation, keep the original English word.
-6. Translate the placeholders "Not discussed." and "Not stated" naturally (in Italian: "Non emerso." and "Non indicato")."#
+6. Translate the placeholders "Not discussed." and "Not stated" naturally (in Italian: "Non emerso." and "Non indicato").
+7. Follow the capitalization of {target_language}, not English Title Case: in the title, headings, bold labels and table cells only the first word and proper nouns take a capital ("Revisione tecnica dei piani di rilascio", not "Revisione Tecnica dei Piani di Rilascio")."#
     )
+}
+
+/// The text of a line that is only a heading: `**Title**`, `## Title` or `## **Title**`.
+fn heading_text(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let after_hashes = t.trim_start_matches('#');
+    let is_hash_heading = after_hashes.len() < t.len() && after_hashes.starts_with(' ');
+    let inner = match after_hashes.trim().strip_prefix("**").and_then(|x| x.strip_suffix("**")) {
+        Some(bold) => bold,
+        None if is_hash_heading => after_hashes,
+        None => return None,
+    };
+    let inner = inner.trim();
+    (!inner.is_empty() && !inner.contains(['*', '|'])).then_some(inner)
+}
+
+/// Puts the template's Italian section titles in place of the ones the model translated.
+/// The translation keeps the structure, so the n-th heading of the two documents is the same
+/// section; when the headings do not line up the translation is left as it is.
+fn italian_section_titles(english: &str, translated: &str, template: &Template) -> String {
+    let english_heads: Vec<&str> = english.lines().filter_map(heading_text).collect();
+    if english_heads.len() != translated.lines().filter_map(heading_text).count() {
+        return translated.to_string();
+    }
+    let mut heads = english_heads.into_iter();
+    let lines: Vec<String> = translated
+        .lines()
+        .map(|line| {
+            let Some(was) = heading_text(line) else { return line.to_string() };
+            let english = heads.next().unwrap_or_default();
+            let fixed = template.sections.iter().find(|s| s.title.eq_ignore_ascii_case(english)).and_then(|s| s.title_it.as_deref());
+            fixed.map_or_else(|| line.to_string(), |title| line.replacen(was, title, 1))
+        })
+        .collect();
+    lines.join("\n") + if translated.ends_with('\n') { "\n" } else { "" }
+}
+
+fn table_cells(row: &str) -> Vec<&str> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.strip_suffix('|').unwrap_or(row);
+    // `\|` is a pipe inside a cell, not the end of it
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (at, _) in row.match_indices('|').filter(|(at, _)| !row[..*at].ends_with('\\')) {
+        cells.push(row[start..at].trim());
+        start = at + 1;
+    }
+    cells.push(row[start..].trim());
+    cells
+}
+
+fn is_table_separator(row: &str) -> bool {
+    table_cells(row).iter().all(|c| c.contains('-') && c.chars().all(|ch| ch == '-' || ch == ':'))
+}
+
+/// Makes every block of `| … |` rows a real Markdown table: the model often leaves out the
+/// `| --- |` row (then the app shows the pipes as text) and sometimes the header row too.
+/// - separator there but with the wrong number of columns: rewritten;
+/// - no separator and a first row all in bold, followed by rows that are not: that row is the header;
+/// - no separator and a first row of data: the header is the one the template declares for the
+///   section (English: used before the translation), else an empty one. Data never becomes a header.
+/// A table is as wide as its widest row (Markdown drops the cells beyond the header's): a header
+/// with fewer columns is not used, the bold one gets empty cells added.
+/// ponytail: code fences are not skipped.
+pub(crate) fn repair_tables(markdown: &str, template: Option<&Template>) -> String {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let is_row = |line: &str| line.trim_start().starts_with('|');
+    let separator = |columns: usize| format!("|{}", " --- |".repeat(columns));
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 8);
+    let mut section = None;
+    let mut i = 0;
+    while i < lines.len() {
+        if !is_row(lines[i]) {
+            section = heading_text(lines[i]).or(section);
+            out.push(lines[i].to_string());
+            i += 1;
+            continue;
+        }
+        let end = (i..lines.len()).find(|&j| !is_row(lines[j])).unwrap_or(lines.len());
+        let block = &lines[i..end];
+        i = end;
+        let first = table_cells(block[0]);
+        if block.len() > 1 && is_table_separator(block[1]) {
+            out.push(block[0].to_string());
+            out.push(if table_cells(block[1]).len() == first.len() { block[1].to_string() } else { separator(first.len()) });
+            out.extend(block[2..].iter().map(|row| row.to_string()));
+            continue;
+        }
+        let rows = block.iter().filter(|row| !is_table_separator(row)).map(|row| row.to_string());
+        let columns = block.iter().filter(|row| !is_table_separator(row)).map(|row| table_cells(row).len()).max().unwrap_or(first.len());
+        // The model also writes whole rows of data in bold: a header is a bold row followed by one that is not.
+        let all_bold = |row: &str| table_cells(row).iter().all(|c| c.len() > 4 && c.starts_with("**") && c.ends_with("**"));
+        if all_bold(block[0]) && block[1..].iter().any(|row| !is_table_separator(row) && !all_bold(row)) {
+            out.push(format!("{}{}", block[0].trim_end(), "  |".repeat(columns - first.len())));
+            out.push(separator(columns));
+            out.extend(rows.skip(1));
+            continue;
+        }
+        let declared = template
+            .and_then(|t| t.sections.iter().find(|s| section.is_some_and(|h| s.title.eq_ignore_ascii_case(h))))
+            .and_then(|s| s.item_format.as_deref().or(s.example_item_format.as_deref()))
+            .and_then(|format| format.lines().next())
+            .filter(|header| is_row(header) && table_cells(header).len() == columns);
+        out.push(declared.map_or_else(|| format!("|{}", "  |".repeat(columns)), str::to_string));
+        out.push(separator(columns));
+        out.extend(rows);
+    }
+    out.join("\n") + if markdown.ends_with('\n') { "\n" } else { "" }
+}
+
+/// The table blocks of a document: the heading each one sits under and its first line.
+fn table_blocks<'a>(lines: &[&'a str]) -> Vec<(Option<&'a str>, usize)> {
+    let (mut blocks, mut section, mut in_table) = (Vec::new(), None, false);
+    for (i, line) in lines.iter().enumerate() {
+        let row = line.trim_start().starts_with('|');
+        if row && !in_table {
+            blocks.push((section, i));
+        } else if !row {
+            section = heading_text(line).or(section);
+        }
+        in_table = row;
+    }
+    blocks
+}
+
+/// Puts the template's Italian column names (`item_format_it`) on the tables of an Italian summary.
+/// The n-th table of the translation is the n-th of the English text, whose headings are the
+/// template's: that tells the section. Both documents must already have header and separator
+/// rows (`repair_tables`). A header is written only when everything agrees: same number of tables,
+/// a section of the template with the same English header and the same number of columns.
+/// `only_empty`: for summaries already saved, only the headers the repair left empty.
+pub(crate) fn italian_table_headers(english: &str, italian: &str, template: &Template, only_empty: bool) -> String {
+    let (english_lines, mut lines): (Vec<&str>, Vec<String>) = (english.lines().collect(), italian.lines().map(str::to_string).collect());
+    let italian_lines: Vec<&str> = italian.lines().collect();
+    let (english_tables, italian_tables) = (table_blocks(&english_lines), table_blocks(&italian_lines));
+    if english_tables.len() != italian_tables.len() {
+        return italian.to_string();
+    }
+    let plain = |row: &str| table_cells(row).iter().map(|c| c.trim_matches('*').trim().to_lowercase()).collect::<Vec<_>>();
+    for ((section, english_at), (_, at)) in english_tables.into_iter().zip(italian_tables) {
+        let Some(found) = template.sections.iter().find(|s| section.is_some_and(|h| s.title.eq_ignore_ascii_case(h))) else { continue };
+        let declared = found.item_format.as_deref().or(found.example_item_format.as_deref()).and_then(|f| f.lines().next());
+        let (Some(declared), Some(header)) = (declared, found.item_format_it.as_deref()) else { continue };
+        let columns = table_cells(header).len();
+        let was = &italian_lines[at];
+        if plain(english_lines[english_at]) != plain(declared)
+            || table_cells(was).len() != columns
+            || !italian_lines.get(at + 1).is_some_and(|row| is_table_separator(row))
+            || (only_empty && !was.replace('|', "").trim().is_empty())
+        {
+            continue;
+        }
+        lines[at] = header.to_string();
+    }
+    lines.join("\n") + if italian.ends_with('\n') { "\n" } else { "" }
+}
+
+/// The markdown of a saved summary as it is shown: tables repaired, and for an Italian summary
+/// the empty headers filled from the template it was made with (the English text kept beside it
+/// says which). Nothing is rewritten in the database.
+pub(crate) fn saved_markdown_for_reading(result: &serde_json::Value) -> Option<String> {
+    let markdown = repair_tables(result["markdown"].as_str()?, None);
+    let cache = &result["english_cache"];
+    let template = cache["source"]["template_id"].as_str().and_then(|id| crate::summary::templates::get_template(id).ok());
+    Some(match (cache["markdown"].as_str(), template, cache["output_language"].as_str()) {
+        (Some(english), Some(template), Some("Italian")) => italian_table_headers(&repair_tables(english, Some(&template)), &markdown, &template, true),
+        _ => markdown,
+    })
 }
 
 fn build_chunk_summary_user_prompt(chunk: &str) -> String {
@@ -244,9 +414,9 @@ fn build_final_report_system_prompt(
 7. Do not include reasoning, thinking, self-correction, decision strategy, or any meta-commentary sections — output only the completed Markdown report.
 8. If unsure about something, omit it.
 9. The transcript is automatic and may misspell names and terms; lines may start with a `[mm:ss]` time and a speaker label. Labels such as "Speaker A" or "Parlante B" are placeholders, not names: never list them as people.
-11. Never turn a weekday or a relative time into a calendar date: write it as said ("Tuesday", "next week").
-12. Plain Markdown only: no LaTeX, no `$` around numbers.
-10. `<user_notes>`, when present, are notes the user took during the call: treat them as a strong signal of what matters and use them to fix misspelled names and terms, but do not add facts that neither they nor the transcript state.
+10. Never turn a weekday or a relative time into a calendar date: write it as said ("Tuesday", "next week").
+11. Plain Markdown only: no LaTeX, no `$` around numbers.
+12. `<user_notes>`, when present, are notes the user took during the call: treat them as a strong signal of what matters and use them to fix misspelled names and terms, but do not add facts that neither they nor the transcript state.
 
 **SECTION-SPECIFIC INSTRUCTIONS:**
 {section_instructions}
@@ -525,6 +695,8 @@ pub(crate) async fn generate_meeting_summary(
             (cleaned.markdown, successful_chunk_count, stage_reasoning_stripped)
         };
 
+    // Here the headings are still the template's, so a table without its header gets the declared one.
+    english_markdown = repair_tables(&english_markdown, Some(template));
     let (final_markdown, normalization_fallback) =
         match resolve_final_language_action(summary_language, detected_transcript_language) {
             FinalLanguageAction::Translate(language) => {
@@ -536,7 +708,16 @@ pub(crate) async fn generate_meeting_summary(
                 .await
                 .map_err(|error| format!("Translation to {language} failed: {error}"))?;
                 reasoning_stripped |= translated.reasoning_stripped;
-                (translated.markdown, false)
+                let markdown = match language {
+                    "Italian" => italian_table_headers(
+                        &english_markdown,
+                        &repair_tables(&italian_section_titles(&english_markdown, &translated.markdown, template), None),
+                        template,
+                        false,
+                    ),
+                    _ => translated.markdown,
+                };
+                (markdown, false)
             }
             FinalLanguageAction::NormalizeEnglish => {
                 let (normalized, fallback) = english_markdown_after_normalization_result(
@@ -557,7 +738,7 @@ pub(crate) async fn generate_meeting_summary(
         };
 
     Ok(GeneratedMeetingSummary {
-        final_markdown,
+        final_markdown: repair_tables(&final_markdown, None), // the translation can drop the separator again
         english_markdown,
         successful_chunk_count,
         reasoning_stripped,
@@ -700,11 +881,153 @@ mod tests {
     }
 
     #[test]
+    fn rows_of_pipes_become_real_tables() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        let good = "**Decisions**\n\n| **A** | **B** |\n| --- | --- |\n| 1 | 2 |\n\nText | with a pipe.\n";
+        assert_eq!(repair_tables(good, Some(&template)), good);
+        // Header there, separator missing or with the wrong number of columns.
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| Rossi | Stima |", None), "| **Chi** | **Cosa** |\n| --- | --- |\n| Rossi | Stima |");
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| --- |\n| Rossi | Stima |", None), "| **Chi** | **Cosa** |\n| --- | --- |\n| Rossi | Stima |");
+        // First row of data: the header of the section's template, never the data.
+        let data_first = "**Activity Status**\n\n| **Portale ordini** | In progress | 80% |\n| **Fatture** | Done | Not stated |\n\n**Next Steps**\n\n| Rossi | Stima | Not stated |\n";
+        let repaired = repair_tables(data_first, Some(&template));
+        assert_eq!(
+            repaired,
+            "**Activity Status**\n\n| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |\n| **Portale ordini** | In progress | 80% |\n| **Fatture** | Done | Not stated |\n\n**Next Steps**\n\n| **Who** | **What** | **By when** |\n| --- | --- | --- |\n| Rossi | Stima | Not stated |\n"
+        );
+        assert_eq!(repair_tables(&repaired, Some(&template)), repaired);
+        // A lone row all in bold is data too (seen in saved summaries).
+        assert_eq!(repair_tables("| **Rossi** | **Scrivere a Bianchi** |", None), "|  |  |\n| --- | --- |\n| **Rossi** | **Scrivere a Bianchi** |");
+        // No template (saved summaries, translated text): an empty header.
+        assert_eq!(repair_tables("**Stato**\n\n| **Portale** | In corso |\n", None), "**Stato**\n\n|  |  |\n| --- | --- |\n| **Portale** | In corso |\n");
+    }
+
+    #[test]
+    fn italian_tables_get_the_template_column_names() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        let english = "**Activity Status**\n\n| **Activity / Phase** | **Status** | **Notes** |\n| --- | --- | --- |\n| **Portal** | Done | x |\n\n**Next Steps**\n\n| **Who** | **What** | **By when** |\n| --- | --- | --- |\n| Rossi | Estimate | Not stated |\n";
+        let italian = "**Stato delle attività**\n\n| **Attività** | **Status** | **Appunti** |\n| --- | --- | --- |\n| **Portale** | Fatto | x |\n\n**Prossimi passi**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        let fixed = "**Stato delle attività**\n\n| **Attività / Fase** | **Stato** | **Note** |\n| --- | --- | --- |\n| **Portale** | Fatto | x |\n\n**Prossimi passi**\n\n| **Chi** | **Cosa** | **Entro quando** |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        assert_eq!(italian_table_headers(english, italian, &template, false), fixed);
+        // saved summaries: only the empty header, the one the model wrote stays
+        assert_eq!(italian_table_headers(english, italian, &template, true), fixed.replace("| **Attività / Fase** | **Stato** | **Note** |", "| **Attività** | **Status** | **Appunti** |"));
+        // no certainty, no header: another number of tables, of columns, an English header that is not the template's
+        let one_table = "**Prossimi passi**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |\n";
+        assert_eq!(italian_table_headers(english, one_table, &template, true), one_table);
+        let two_columns = italian.replace("|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima | Non indicato |", "|  |  |\n| --- | --- |\n| Rossi | Stima |");
+        assert_eq!(italian_table_headers(english, &two_columns, &template, true), two_columns);
+        let other_header = english.replace("| **Who** | **What** | **By when** |", "| **Owner** | **Task** | **Due** |");
+        assert_eq!(italian_table_headers(&other_header, italian, &template, true), italian);
+    }
+
+    /// Shapes taken from saved summaries (texts replaced): the header row missing in both languages,
+    /// and a summary made with sections the template no longer has.
+    #[test]
+    fn saved_summaries_get_their_empty_headers_filled_when_read() {
+        let saved = |english: &str, italian: &str| serde_json::json!({"markdown": italian, "english_cache": {"markdown": english, "output_language": "Italian", "source": {"template_id": "sal_analisi"}}});
+        let english = "# Title\n\n**Activity Status**\n\n| **Module A** | **In progress** | Waiting for the test |\n| **Module B** | **Not started** | Not stated |\n\n**Next Steps**\n\n| **Not stated** | Talk to the supplier | Not stated |\n";
+        let italian = "# Titolo\n\n**Stato Attività**\n\n| **Modulo A** | **In corso** | In attesa del test |\n| **Modulo B** | **Non avviato** | Non indicato |\n\n**Passi Successivi**\n\n| **Non indicato** | Parlare con il fornitore | Non indicato |\n";
+        let read = saved_markdown_for_reading(&saved(english, italian)).unwrap();
+        assert!(read.contains("**Stato Attività**\n\n| **Attività / Fase** | **Stato** | **Note** |\n| --- | --- | --- |\n| **Modulo A** |"), "{read}");
+        assert!(read.contains("**Passi Successivi**\n\n| **Chi** | **Cosa** | **Entro quando** |\n| --- | --- | --- |\n| **Non indicato** |"), "{read}");
+        // "Action Items" is not a section of the template today: the header stays empty
+        let old = saved_markdown_for_reading(&saved("**Action Items**\n\n| Rossi | Write | Friday |\n", "**Elementi di Azione**\n\n| Rossi | Scrivere | Venerdì |\n")).unwrap();
+        assert_eq!(old, "**Elementi di Azione**\n\n|  |  |  |\n| --- | --- | --- |\n| Rossi | Scrivere | Venerdì |\n");
+        // no English text beside it: only the repair
+        assert_eq!(saved_markdown_for_reading(&serde_json::json!({"markdown": "| **A** | **B** |\n| 1 | 2 |"})).unwrap(), "| **A** | **B** |\n| --- | --- |\n| 1 | 2 |");
+    }
+
+    #[test]
+    fn a_repaired_table_is_as_wide_as_its_widest_row() {
+        let template = crate::summary::templates::get_template("sal").unwrap();
+        // the section declares three columns, the model wrote four: the declared header would hide the fourth
+        assert_eq!(
+            repair_tables("**Next Steps**\n\n| Rossi | Estimate | Friday | Urgent |\n| Bianchi | Test | Monday | Low |", Some(&template)),
+            "**Next Steps**\n\n|  |  |  |  |\n| --- | --- | --- | --- |\n| Rossi | Estimate | Friday | Urgent |\n| Bianchi | Test | Monday | Low |"
+        );
+        // a first row shorter than the others
+        assert_eq!(repair_tables("| Rossi | Stima |\n| Bianchi | Test | Lunedì |", None), "|  |  |  |\n| --- | --- | --- |\n| Rossi | Stima |\n| Bianchi | Test | Lunedì |");
+        assert_eq!(repair_tables("| **Chi** | **Cosa** |\n| Bianchi | Test | Lunedì |", None), "| **Chi** | **Cosa** |  |\n| --- | --- | --- |\n| Bianchi | Test | Lunedì |");
+    }
+
+    #[test]
+    fn an_escaped_pipe_is_not_a_column() {
+        let valid = "| **Regola** | **Tipo** |\n| --- | --- |\n| A \\| B | Vincolo |";
+        assert_eq!(repair_tables(valid, None), valid);
+        assert_eq!(repair_tables("| A \\| B | Vincolo |\n| C | Regola |", None), "|  |  |\n| --- | --- |\n| A \\| B | Vincolo |\n| C | Regola |");
+    }
+
+    /// A bold header is how a table is told from its data once the translation has dropped the separator.
+    #[test]
+    fn every_template_table_has_a_bold_header_and_no_invented_participants() {
+        for (id, template) in crate::summary::templates::list_templates() {
+            for section in &template.sections {
+                if let Some(header) = section.item_format.as_deref().and_then(|f| f.lines().next()).filter(|h| h.starts_with('|')) {
+                    assert!(table_cells(header).iter().all(|c| c.starts_with("**") && c.ends_with("**")), "{id} / {}", section.title);
+                }
+                assert!(!section.instruction.contains("end with one item"), "{id} / {}", section.title);
+                let declared = section.item_format.as_deref().or(section.example_item_format.as_deref()).and_then(|f| f.lines().next()).filter(|h| h.starts_with('|'));
+                if let Some(declared) = declared {
+                    let italian = section.item_format_it.as_deref().unwrap_or_else(|| panic!("{id} / {}: no item_format_it", section.title));
+                    assert_eq!(table_cells(italian).len(), table_cells(declared).len(), "{id} / {}", section.title);
+                }
+            }
+        }
+    }
+
+
+    /// Every built-in template names its sections in Italian, and an Italian summary carries
+    /// exactly those names whatever the model wrote in their place.
+    #[test]
+    fn italian_summaries_get_the_template_section_titles() {
+        let template = crate::summary::templates::get_template("analisi").unwrap();
+        let english = "# Analysis of the batch\n\n**Context**\n\nText.\n\n**Topics Discussed**\n\n- **Batch:** x\n\n## Open Questions\n\n| **Question** | **Who answers** |\n";
+        let translated = "# Analisi del lotto\n\n**Contesto della sessione**\n\nTesto.\n\n**Argomenti Discorsi**\n\n- **Lotto:** x\n\n## Domande Aperte\n\n| **Domanda** | **Chi risponde** |\n";
+        assert_eq!(
+            italian_section_titles(english, translated, &template),
+            "# Analisi del lotto\n\n**Contesto**\n\nTesto.\n\n**Argomenti discussi**\n\n- **Lotto:** x\n\n## Domande aperte\n\n| **Domanda** | **Chi risponde** |\n"
+        );
+        // A heading lost in translation: nothing can be paired, the text stays as it came.
+        let broken = "**Contesto**\n\nTesto.\n";
+        assert_eq!(italian_section_titles(english, broken, &template), broken);
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "json") {
+                let t: Template = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                for s in &t.sections {
+                    assert!(s.title_it.as_deref().is_some_and(|x| !x.trim().is_empty()), "{}: '{}' has no Italian title", path.display(), s.title);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn final_report_prompt_forces_english_base_output() {
         let prompt = build_final_report_system_prompt("Fill the section", "# <Add Title here>");
 
         assert!(prompt.contains(ENGLISH_BASE_SUMMARY_INSTRUCTION));
         assert!(prompt.contains("SECTION-SPECIFIC INSTRUCTIONS"));
+    }
+
+    /// The built-in engine keeps `BUILTIN_PROMPT_RESERVE` tokens of its context for this prompt:
+    /// a template that outgrows it would eat into the room of the answer.
+    #[test]
+    fn every_template_prompt_fits_the_reserve_of_the_builtin_engine() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "json") {
+                let template = crate::summary::templates::validate_and_parse_template(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                let prompt = build_final_report_system_prompt(&template.to_section_instructions(), &template.to_markdown_structure());
+                let tokens = rough_token_count(&prompt); // 0.35 per character; real Gemma tokens on Italian text measured 0.30
+                assert!(tokens <= crate::summary::service::BUILTIN_PROMPT_RESERVE, "{}: {tokens} tokens", path.display());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 5);
     }
 
     #[test]

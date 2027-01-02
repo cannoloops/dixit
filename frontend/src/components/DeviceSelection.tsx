@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { RefreshCw } from 'lucide-react';
 import { AudioLevelMeter, CompactAudioLevelMeter } from './AudioLevelMeter';
-import { AudioBackendSelector } from './AudioBackendSelector';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { SettingRow } from '@/components/molecules/form-components/setting-row';
@@ -129,11 +128,7 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
   // Set up audio level event listener
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-
-    const setupAudioLevelListener = async () => {
-      try {
-        unlisten = await listen<AudioLevelUpdate>('audio-levels', (event) => {
+    const pending = listen<AudioLevelUpdate>('audio-levels', (event) => {
           const levelUpdate = event.payload;
           const newLevels = new Map<string, AudioLevelData>();
 
@@ -143,18 +138,11 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
           setAudioLevels(newLevels);
         });
-      } catch (err) {
-        console.error('Failed to setup audio level listener:', err);
-      }
-    };
-
-    setupAudioLevelListener();
+    pending.catch((err) => console.error('Failed to setup audio level listener:', err));
 
     // Cleanup function
     return () => {
-      if (unlisten) {
-        unlisten();
-      }
+      pending.then((stop) => stop(), () => {});
       // Stop monitoring when component unmounts
       if (isMonitoring) {
         stopAudioLevelMonitoring();
@@ -388,9 +376,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           </SelectContent>
         </Select>
       </SettingRow>
-
-      {/* Backend Selection - available on all platforms */}
-      {!disabled && <AudioBackendSelector disabled={disabled} />}
     </div>
   );
 }

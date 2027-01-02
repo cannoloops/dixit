@@ -251,6 +251,22 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
     Ok(duration_seconds)
 }
 
+/// The folder of an import that has not become a meeting yet: removed if the import ends there
+/// (a failure, a cancel, a panic), so no folder is left that no meeting points to.
+struct UnfinishedImport(Option<PathBuf>);
+
+impl Drop for UnfinishedImport {
+    fn drop(&mut self) {
+        if let Some(folder) = self.0.take() {
+            if let Err(e) = std::fs::remove_dir_all(&folder) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    warn!("Folder of the unfinished import {} not removed: {e}", folder.display());
+                }
+            }
+        }
+    }
+}
+
 /// Start import of an audio file
 pub async fn start_import<R: Runtime>(
     app: AppHandle<R>,
@@ -262,10 +278,17 @@ pub async fn start_import<R: Runtime>(
 ) -> Result<ImportResult> {
     // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
-
-    // Reset cancellation flag
+    // Reset cancellation flag, before the wait: a cancel given while queued must hold.
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
     *LAST_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Wait for the engine: a final pass or a retranscription may be running.
+    if super::common::batch_job_running() {
+        emit_progress(&app, "queued", 0, super::common::queued_text());
+    }
+    let Some(_job) = super::common::acquire_batch_job_unless(|| IMPORT_CANCELLED.load(Ordering::SeqCst)).await else {
+        let _ = app.emit("import-error", ImportError { error: "Import cancelled".to_string() });
+        return Err(anyhow!("Import cancelled"));
+    };
 
     let use_parakeet = provider.as_deref() == Some("parakeet");
     let result = run_import(
@@ -343,6 +366,8 @@ async fn run_import<R: Runtime>(
     // Create meeting folder
     let base_folder = get_default_recordings_folder();
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
+    // Until the meeting exists in the database the folder is only a copy of the source file.
+    let mut unfinished = UnfinishedImport(Some(meeting_folder.clone()));
 
     // Copy audio file to meeting folder
     emit_progress(&app, "copying", 10, "Copying audio file...");
@@ -646,6 +671,11 @@ async fn run_import<R: Runtime>(
         meeting_folder.to_string_lossy().to_string(),
     )
     .await?;
+    unfinished.0 = None;
+    // A title that is not the file's name was typed by the user: the summary must not rewrite it.
+    if source.file_stem().and_then(|s| s.to_str()) != Some(title.as_str()) {
+        let _ = crate::database::repositories::meeting::MeetingsRepository::mark_title_by_user(app_state.db_manager.pool(), &meeting_id).await;
+    }
 
     // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
@@ -664,7 +694,12 @@ async fn run_import<R: Runtime>(
     ) {
         warn!("Failed to write metadata.json: {}", e);
     }
+    // The readable transcript, as after a recording (there the speakers' step writes it).
+    if let Err(e) = crate::speakers::attribution::write_md(&meeting_folder) {
+        warn!("Failed to write the transcript .md: {e:#}");
+    }
 
+    crate::search::kick(); // searchable now, not at the next round of the index
     emit_progress(&app, "complete", 100, "Import complete");
 
     Ok(ImportResult {
@@ -687,7 +722,7 @@ fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, mes
     let progress = ImportProgress {
         stage: stage.to_string(),
         progress_percentage: progress,
-        message: message.to_string(),
+        message: super::common::progress_text(message),
     };
     *LAST_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress.clone());
     let _ = app.emit("import-progress", progress);
@@ -967,6 +1002,16 @@ pub async fn validate_audio_file_command(path: String) -> Result<AudioFileInfo, 
     validate_audio_file(Path::new(&path)).map_err(|e| e.to_string())
 }
 
+/// The summary language the user keeps fixed, written before the automatic summary reads it:
+/// set by the frontend after `import-complete`, it arrived after the summary had started, which
+/// then came out in the detected language. Absent: the meeting's metadata stay as they are.
+fn pin_summary_language(folder: &std::path::Path, summary_language: Option<&str>) {
+    let Some(language) = summary_language.map(str::trim).filter(|l| !l.is_empty()) else { return };
+    if let Err(e) = crate::summary::metadata::write_summary_language_to_metadata(folder, Some(language)) {
+        warn!("Summary language {language} not written for {}: {e:#}", folder.display());
+    }
+}
+
 /// Start importing an audio file (Beta gated using configContext.betaFeatures)
 #[tauri::command]
 pub async fn start_import_audio_command<R: Runtime>(
@@ -976,6 +1021,7 @@ pub async fn start_import_audio_command<R: Runtime>(
     language: Option<String>,
     model: Option<String>,
     provider: Option<String>,
+    summary_language: Option<String>,
 ) -> Result<ImportStarted, String> {
     // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
@@ -984,10 +1030,22 @@ pub async fn start_import_audio_command<R: Runtime>(
 
     // Spawn import in background
     tauri::async_runtime::spawn(async move {
-        let result = start_import(app, source_path, title, language, model, provider).await;
-
-        if let Err(e) = result {
-            error!("Import failed: {}", e);
+        let started = chrono::Utc::now();
+        match start_import(app.clone(), source_path, title, language, model, provider).await {
+            // The automatic summary, as after a recording and after `transcribe_file` (MCP).
+            Ok(imported) => {
+                let pool = app.state::<AppState>().db_manager.pool().clone();
+                if let Ok(Some(folder)) =
+                    crate::database::repositories::transcript::TranscriptsRepository::folder_for_meeting(&pool, &imported.meeting_id).await
+                {
+                    let folder = PathBuf::from(folder);
+                    let _pending = crate::summary::auto::Pending::start(&folder);
+                    let _in_use = crate::meeting_folder::InUse::start(&folder);
+                    pin_summary_language(&folder, summary_language.as_deref());
+                    crate::summary::auto::after_final_transcript(&app, &folder, started).await;
+                }
+            }
+            Err(e) => error!("Import failed: {}", e),
         }
     });
 
@@ -1017,6 +1075,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_imported_file_gets_its_readable_transcript() {
+        let dir = tempfile::tempdir().unwrap();
+        let seg = |n: u64, at: f64, text: &str| TranscriptSegment {
+            id: format!("s{n}"),
+            text: text.to_string(),
+            timestamp: String::new(),
+            audio_start_time: Some(at),
+            audio_end_time: Some(at + 4.0),
+            duration: Some(4.0),
+        };
+        let segments = vec![seg(0, 0.0, "Buongiorno a tutti."), seg(1, 5.0, "Partiamo dal primo punto."), seg(2, 125.0, "Passiamo al secondo.")];
+        write_transcripts_json(dir.path(), &segments).unwrap();
+        write_import_metadata(dir.path(), "meeting-1", "Intervista cliente", 130.0, "audio.mp4", "import").unwrap();
+        std::fs::write(dir.path().join("notes.json"), "[]").unwrap();
+
+        let (title, md) = crate::speakers::attribution::write_md(dir.path()).unwrap();
+        assert_eq!(title, "Intervista cliente");
+        assert_eq!(md.file_name().unwrap().to_string_lossy(), "Intervista cliente-Trascrizione della riunione.md");
+        let text = std::fs::read_to_string(md).unwrap();
+        assert!(text.contains("Buongiorno a tutti. Partiamo dal primo punto."), "{text}");
+        // No speakers in an import: a block with its time every minute, not one block for all.
+        assert!(text.contains("Altri   2:05") && text.contains("Passiamo al secondo."), "{text}");
+        assert!(text.contains("2m 10s"), "{text}");
+    }
+
+    #[test]
+    fn the_pinned_summary_language_is_in_the_metadata_before_the_summary_reads_it() {
+        use crate::summary::metadata::read_summary_language_from_metadata as read;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("metadata.json"), r#"{"title":"Call"}"#).unwrap();
+        pin_summary_language(dir.path(), None);
+        pin_summary_language(dir.path(), Some("  "));
+        assert_eq!(read(dir.path()).unwrap(), None, "no language passed: as before");
+        pin_summary_language(dir.path(), Some("it"));
+        assert_eq!(read(dir.path()).unwrap().as_deref(), Some("it"));
+        let metadata = std::fs::read_to_string(dir.path().join("metadata.json")).unwrap();
+        assert!(metadata.contains("Call"), "the rest of the metadata stays");
+    }
+
+    #[test]
     fn test_audio_extensions() {
         assert!(AUDIO_EXTENSIONS.contains(&"mp4"));
         assert!(AUDIO_EXTENSIONS.contains(&"wav"));
@@ -1040,6 +1138,23 @@ mod tests {
         assert_eq!(segments[0].text, "Hello world");
         assert_eq!(segments[0].audio_start_time, Some(0.0));
         assert_eq!(segments[0].audio_end_time, Some(1.5));
+    }
+
+    #[test]
+    fn an_import_that_does_not_become_a_meeting_leaves_no_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let failed = root.path().join("2026-12-30 10.00 Failed");
+        let done = root.path().join("2026-12-30 10.05 Done");
+        for folder in [&failed, &done] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("audio.mp3"), b"copy").unwrap();
+        }
+        drop(UnfinishedImport(Some(failed.clone()))); // an early return with `?`
+        let mut import = UnfinishedImport(Some(done.clone()));
+        import.0 = None; // the meeting is in the database
+        drop(import);
+        assert!(!failed.exists());
+        assert!(done.join("audio.mp3").exists());
     }
 
     #[test]
@@ -1273,6 +1388,7 @@ mod tests {
 
         // Step 2: Resample to 16kHz mono
         println!("Resampling to 16kHz mono...");
+        let duration_seconds = decoded.duration_seconds;
         let samples = decoded.to_whisper_format();
         println!("Resampled: {} samples ({:.2}s at 16kHz)", samples.len(), samples.len() as f64 / 16000.0);
 
@@ -1306,8 +1422,8 @@ mod tests {
                     "Stats: avg={:.0}ms, min={:.0}ms, max={:.0}ms, total_speech={:.1}s/{:.1}s ({:.0}%)",
                     avg, min, max,
                     total_speech / 1000.0,
-                    decoded.duration_seconds,
-                    (total_speech / 1000.0 / decoded.duration_seconds) * 100.0
+                    duration_seconds,
+                    (total_speech / 1000.0 / duration_seconds) * 100.0
                 );
 
                 // Segments over 25s that would be split

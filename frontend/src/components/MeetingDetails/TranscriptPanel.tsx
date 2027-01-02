@@ -6,7 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { TranscriptButtonGroup } from './TranscriptButtonGroup';
 import { useEffect, useMemo, useRef } from 'react';
 import { t } from '@/i18n/meeting';
-import { MeetingNote, withNotes } from '@/lib/notes';
+import { MeetingNote, withNotes, JumpTo, jumpTargetId } from '@/lib/notes';
 
 interface TranscriptPanelProps {
   transcripts: Transcript[];
@@ -34,7 +34,7 @@ interface TranscriptPanelProps {
   /** Ordered distinct speakers of the meeting, so each name keeps its colour. */
   roster?: string[];
   /** Line to scroll to (from the speaker band); a new nonce repeats the jump. */
-  jumpTo?: { id: string; nonce: number } | null;
+  jumpTo?: JumpTo | null;
 
   /** The user's notes, shown in the transcript at their instant. */
   notes?: MeetingNote[];
@@ -99,13 +99,14 @@ export function TranscriptPanel({
     return withNotes(base, notes, !hasMore);
   }, [transcripts, usePagination, segments, notes, hasMore]);
 
-  // Jump from the speaker band: load pages until the line is there, then scroll to it.
+  // Jump from the speaker band or a search hit: load pages until the line is there, then scroll to it.
   useEffect(() => {
     if (!jumpTo || handledJump.current === jumpTo.nonce) return;
-    const index = convertedSegments.findIndex((s) => s.id === jumpTo.id);
-    if (index >= 0) {
+    const id = jumpTargetId(convertedSegments, jumpTo);
+    const index = convertedSegments.findIndex((s) => s.id === id);
+    if (id && index >= 0) {
       handledJump.current = jumpTo.nonce;
-      revealSegment(listRef.current, jumpTo.id, index, convertedSegments.length);
+      revealSegment(listRef.current, id, index, convertedSegments.length);
       return;
     }
     if (!hasMore || !onLoadMore) {

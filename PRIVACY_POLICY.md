@@ -16,7 +16,7 @@ Le impronte vocali servono a riconoscere chi parla nelle riunioni successive e r
 Solo quello che scegli tu, e solo in questi casi:
 
 - **Aggiornamenti:** l'app controlla se esiste una nuova versione scaricando un file da GitHub. GitHub vede l'indirizzo IP, non i tuoi dati.
-- **Modelli (modalità esperto):** se scarichi un modello diverso da quelli inclusi, il file arriva da Hugging Face o dal sito del modello.
+- **Modelli:** al primo avvio, e quando cambi livello di trascrizione, Dixit scarica i modelli (circa 9 GB) da Hugging Face e da GitHub. Quei siti vedono l'indirizzo IP, non i tuoi dati. In modalità esperto, un modello diverso da quelli di base arriva da Hugging Face o dal sito del modello.
 - **Provider LLM esterni (modalità esperto):** se scegli OpenAI, Anthropic, Groq, OpenRouter o un endpoint compatibile per i riassunti, la trascrizione della riunione viene inviata a quel servizio, secondo la sua privacy policy. Ollama in locale non invia nulla fuori dal Mac.
 - **Server MCP:** se lo attivi, gli agenti sul tuo Mac (per esempio Claude Code, Codex o Antigravity) possono leggere riunioni e trascrizioni tramite `127.0.0.1`. Quello che l'agente fa poi con il testo dipende dall'agente.
 

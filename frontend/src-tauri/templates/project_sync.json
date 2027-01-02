@@ -6,48 +6,61 @@
   "sections": [
     {
       "title": "Meeting Date & Time",
+      "title_it": "Data e ora",
       "instruction": "Date, time and facilitator only if stated in the transcript, otherwise 'Not stated'",
       "format": "string"
     },
     {
       "title": "Attendees",
+      "title_it": "Partecipanti",
       "instruction": "Names and roles of the people present as they appear in the transcript; generic labels such as 'Speaker A' are not names",
       "format": "list"
     },
     {
       "title": "Milestones & Status",
+      "title_it": "Milestone e stato",
       "instruction": "Milestones discussed with status; ETA only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |"
+      "item_format": "| **Milestone** | **Status** | **ETA** |\n| --- | --- | --- |",
+      "item_format_it": "| **Traguardo** | **Stato** | **Data prevista** |"
     },
     {
       "title": "Progress Summary",
-      "instruction": "Short paragraph summarizing progress since last sync meeting",
+      "title_it": "Avanzamento",
+      "instruction": "Short paragraph on the progress reported in the call since the last sync",
       "format": "paragraph"
     },
     {
       "title": "Top Risks & Mitigations",
-      "instruction": "List top risks with impact level, mitigation plan, and owner",
+      "title_it": "Rischi principali e mitigazioni",
+      "instruction": "Risks that were raised; impact, mitigation and owner only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |"
+      "item_format": "| **Risk** | **Impact** | **Mitigation** | **Owner** |\n| --- | --- | --- | --- |",
+      "item_format_it": "| **Rischio** | **Impatto** | **Mitigazione** | **Responsabile** |"
     },
     {
       "title": "Key Decisions",
-      "instruction": "Decisions explicitly agreed, with the rationale given and the [mm:ss] timestamp of the transcript line",
+      "title_it": "Decisioni",
+      "instruction": "Decisions explicitly agreed, with the rationale given in the call; rationale only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Decision** | **Rationale** | **Timestamp** |\n| --- | --- | --- |"
+      "item_format": "| **Decision** | **Rationale** |\n| --- | --- |",
+      "item_format_it": "| **Decisione** | **Motivazione** |"
     },
     {
       "title": "Action Items",
-      "instruction": "Tasks with owner, due date, priority and status; any field not stated in the call is 'Not stated'",
+      "title_it": "Azioni",
+      "instruction": "Tasks someone took on; owner and due date only if stated, otherwise 'Not stated'",
       "format": "list",
-      "item_format": "| **Owner** | **Task** | **Due Date** | **Priority** | **Status** |\n| --- | --- | --- | --- | --- |"
+      "item_format": "| **Owner** | **Task** | **Due Date** |\n| --- | --- | --- |",
+      "item_format_it": "| **Responsabile** | **Compito** | **Scadenza** |"
     },
     {
       "title": "Related Documents",
+      "title_it": "Documenti collegati",
       "instruction": "Documents, tickets or designs mentioned by name; URLs only if spelled out in the call",
       "format": "list",
-      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |"
+      "item_format": "| **Document Title** | **URL** | **Type** |\n| --- | --- | --- |",
+      "item_format_it": "| **Titolo del documento** | **URL** | **Tipo** |"
     }
   ]
 }

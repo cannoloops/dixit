@@ -527,8 +527,7 @@ impl SummaryService {
 
             match model {
                 Ok(model_def) => {
-                    // Reserve 300 tokens for prompt overhead
-                    let optimal = model_def.context_size.saturating_sub(300) as usize;
+                    let optimal = builtin_token_threshold(model_def.context_size as usize);
                     info!(
                         "✓ Using BuiltInAI context size: {} tokens (chunk size: {})",
                         model_def.context_size, optimal
@@ -711,6 +710,7 @@ impl SummaryService {
                                 error!("Failed to update meeting name for {}: {}", meeting_id, error);
                             }
                         }
+                        crate::search::kick(); // the summary and the new title are searchable now, not at the next round
                         info!("Summary saved successfully for meeting_id: {}", meeting_id);
                     }
                     Ok(false) => warn!("Skipped stale summary completion for meeting_id: {}", meeting_id),
@@ -782,6 +782,18 @@ impl SummaryService {
     }
 
 
+}
+
+/// Tokens of the context kept for the final prompt around the transcript: instructions, the
+/// template of the call type, the user's notes.
+pub(crate) const BUILTIN_PROMPT_RESERVE: usize = 2500;
+
+/// How many (estimated) transcript tokens the built-in engine summarizes in one pass; beyond, in
+/// chunks. The context also holds the prompt and the answer (`DEFAULT_MAX_TOKENS`): with only 300
+/// tokens kept, a transcript just under the limit left the answer about 3000 tokens instead of 4096
+/// (92,000 characters of a real Italian call are 27,650 Gemma 4 tokens, measured with llama-helper).
+pub(crate) fn builtin_token_threshold(context_size: usize) -> usize {
+    context_size.saturating_sub(BUILTIN_PROMPT_RESERVE + crate::summary::summary_engine::models::DEFAULT_MAX_TOKENS as usize)
 }
 
 #[cfg(test)]
@@ -920,6 +932,8 @@ mod tests {
             description_it: None,
             sections: vec![crate::summary::templates::TemplateSection {
                 title: section_title.to_string(),
+                title_it: None,
+                item_format_it: None,
                 instruction: "Summarize this section".to_string(),
                 format: "paragraph".to_string(),
                 item_format: None,

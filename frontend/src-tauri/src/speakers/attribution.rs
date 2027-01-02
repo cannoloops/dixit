@@ -3,7 +3,7 @@
 
 use super::cluster::{centroids, cluster, SAME_SPEAKER_THRESHOLD};
 use super::embedder::Embedder;
-use super::naming::{assign_names, classify_source, SegmentInfo, Source, Turn};
+use super::naming::{assign_names_with_evidence, classify_source, SegmentInfo, Source, Turn};
 pub use super::tracks::{MIC_TRACK, SYS_TRACK};
 use super::transcript_io::{parse_teams_docx, parse_vtt, write_teams_md};
 use super::voices::Voices;
@@ -164,6 +164,37 @@ pub fn estimate_offset(native: &[Turn], segs: &[(f64, &str)]) -> Option<f64> {
     Some(deltas[deltas.len() / 2])
 }
 
+/// The pauses of the recording in `folder`: where on the transcript each one sits and how many
+/// seconds it lasted, in order.
+pub const PAUSES_FILE: &str = "pauses.json";
+
+pub fn record_pause(folder: &Path, at: f64, secs: f64) {
+    let path = folder.join(PAUSES_FILE);
+    let mut pauses = read_pauses(folder);
+    pauses.push((at, secs));
+    if let Err(e) = serde_json::to_string(&pauses).map_err(anyhow::Error::from).and_then(|s| Ok(super::write_atomic(&path, s)?)) {
+        log::warn!("Pause not recorded in {}: {e:#}", path.display());
+    }
+}
+
+fn read_pauses(folder: &Path) -> Vec<(f64, f64)> {
+    std::fs::read_to_string(folder.join(PAUSES_FILE)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// `clock`: an instant counted on the clock from the recording's start, the pauses before
+/// `since` (where the clock started being read) already taken off. The same instant on the
+/// transcript, which skips every pause: what was said during a pause lands where it began.
+fn off_the_clock(clock: f64, since: f64, pauses: &[(f64, f64)]) -> f64 {
+    let mut skipped = 0.0;
+    for &(at, secs) in pauses.iter().filter(|(at, _)| *at >= since) {
+        if clock - skipped <= at {
+            break;
+        }
+        skipped += secs.min(clock - skipped - at);
+    }
+    clock - skipped
+}
+
 /// Native Teams turns on the recording timeline. Offset: the one Trascrivi recorded when it
 /// started the transcription, else estimated from the text; when it can't be aligned and captions
 /// exist, the native transcript is ignored (a wrong shift would rename the whole meeting).
@@ -180,7 +211,14 @@ fn native_turns(folder: &Path, segs: &[Segment], have_captions: bool) -> Vec<Tur
         return turns;
     }
     let texts: Vec<(f64, &str)> = segs.iter().map(|s| (s.start, s.text.as_str())).collect();
-    let offset = match crate::teams::native_offset(folder).or_else(|| estimate_offset(&turns, &texts)) {
+    // Teams' transcript runs on the clock, the recording stops at every pause: with the offset
+    // noted when Dixit started the transcription, the pauses after it are taken off too.
+    if let Some(offset) = crate::teams::native_offset(folder) {
+        let pauses = read_pauses(folder);
+        let at = |t: f64| off_the_clock(t + offset, offset, &pauses);
+        return turns.into_iter().map(|t| Turn { start: at(t.start), end: at(t.end), ..t }).collect();
+    }
+    let offset = match estimate_offset(&turns, &texts) {
         Some(offset) => offset,
         None if have_captions => {
             log::info!("Teams transcript not aligned to the recording; using live captions instead");
@@ -194,6 +232,64 @@ fn native_turns(folder: &Path, segs: &[Segment], have_captions: bool) -> Vec<Tur
 /// Blocking: attributes every segment of the meeting in `folder` and writes the results.
 /// Builds `diarization.json` from the tracks once (then deletes them); reruns reuse it.
 /// Remote clusters the `memory` recognizes are named after the known voice.
+/// Source and voice of each transcript segment, taken from the saved diarization by time: the
+/// saved segment that overlaps it most. Sequence numbers don't survive a retranscription (the
+/// final pass and "Ritrascrivi" cut the audio differently and number from 0), time does.
+fn match_saved(segs: &[Segment], saved: &[SegmentInfo]) -> Vec<SegmentInfo> {
+    segs.iter()
+        .map(|s| {
+            let overlap = |i: &SegmentInfo| i.end.min(s.end) - i.start.max(s.start);
+            // Its own entry first (unchanged transcript), then the most overlapping one.
+            let own = saved.iter().find(|i| i.seq == s.seq && i.start == s.start && i.end == s.end);
+            let best = own.or_else(|| {
+                saved
+                    .iter()
+                    .filter(|i| overlap(i) > 0.0 || (i.start <= s.start && s.start <= i.end))
+                    .max_by(|a, b| overlap(a).total_cmp(&overlap(b)))
+            });
+            SegmentInfo {
+                seq: s.seq,
+                start: s.start,
+                end: s.end,
+                source: best.map_or(Source::Others, |i| i.source),
+                cluster: best.and_then(|i| i.cluster),
+            }
+        })
+        .collect()
+}
+
+/// Writes the readable transcript (`<title>-Trascrizione della riunione.md`) of the meeting in
+/// `folder` from its `transcripts.json`, `metadata.json` and notes: after the speakers'
+/// attribution, and after an import, which has no speakers (every line is "Altri").
+/// Returns the meeting's title and the file.
+pub fn write_md(folder: &Path) -> Result<(String, PathBuf)> {
+    let transcripts = read_json(&folder.join("transcripts.json")).context("transcripts.json missing or invalid")?;
+    let segments = transcripts["segments"].as_array().context("transcripts.json has no segments")?;
+    let lines: Vec<(String, f64, String)> = segments
+        .iter()
+        .map(|s| {
+            (
+                s["speaker"].as_str().unwrap_or("Altri").to_string(),
+                s["audio_start_time"].as_f64().unwrap_or(0.0),
+                s["text"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let metadata = read_json(&folder.join("metadata.json")).unwrap_or_default();
+    let title = metadata["meeting_name"].as_str().unwrap_or("Riunione").to_string();
+    let started = metadata["created_at"]
+        .as_str()
+        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.with_timezone(&Local))
+        .unwrap_or_else(Local::now);
+    let duration = metadata["duration_seconds"]
+        .as_f64()
+        .unwrap_or_else(|| segments.last().and_then(|s| s["audio_end_time"].as_f64()).unwrap_or(0.0));
+    let md = folder.join(format!("{}-Trascrizione della riunione.md", super::sanitize_title_for_file(&title)));
+    write_teams_md(&md, &title, started, duration, &lines, &crate::notes::for_md(folder))?;
+    Ok((title, md))
+}
+
 pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>, memory: &Voices) -> Result<Outcome> {
     let transcripts_path = folder.join("transcripts.json");
     let mut transcripts = read_json(&transcripts_path).context("transcripts.json missing or invalid")?;
@@ -217,11 +313,12 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
         diarization.as_ref().and_then(|v| serde_json::from_value(v["voices"].clone()).ok()).unwrap_or_default();
     let infos = match saved {
         Some(saved) => {
-            let by_seq: HashMap<u64, SegmentInfo> = saved.into_iter().map(|s| (s.seq, s)).collect();
-            let infos: Vec<SegmentInfo> = segs
-                .iter()
-                .map(|s| by_seq.get(&s.seq).cloned().unwrap_or(SegmentInfo { seq: s.seq, start: s.start, end: s.end, source: Source::Others, cluster: None }))
-                .collect();
+            // Clustered already: tracks still here (Dixit closed between the save and their
+            // removal) would have this meeting resumed at every start.
+            for track in [MIC_TRACK, SYS_TRACK] {
+                let _ = std::fs::remove_file(folder.join(track));
+            }
+            let infos = match_saved(&segs, &saved);
             // Clustered before voice prints were kept: compute them once, from the mixed audio.
             if let (Some(d), Some(embedder)) = (&diarization, embedder) {
                 if d["voices"].is_null() {
@@ -229,7 +326,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
                         Ok(v) => {
                             voices = v;
                             let json = serde_json::json!({ "segments": d["segments"], "voices": voices });
-                            std::fs::write(&diarization_path, serde_json::to_string_pretty(&json)?)?;
+                            super::write_atomic(&diarization_path, serde_json::to_string_pretty(&json)?)?;
                         }
                         Err(e) => log::warn!("No voice prints for {}: {e:#}", folder.display()),
                     }
@@ -244,7 +341,7 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
                 // so a later rerun (with the speaker model available) can still cluster.
                 if complete {
                     let json = serde_json::json!({ "segments": infos, "voices": voices });
-                    std::fs::write(&diarization_path, serde_json::to_string_pretty(&json)?)?;
+                    super::write_atomic(&diarization_path, serde_json::to_string_pretty(&json)?)?;
                     for track in [MIC_TRACK, SYS_TRACK] {
                         let _ = std::fs::remove_file(folder.join(track));
                     }
@@ -268,7 +365,8 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
     let meeting = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let known: HashMap<u32, String> =
         voices.iter().filter_map(|(c, v)| memory.recognize(v, &meeting).map(|name| (*c, name))).collect();
-    let names = assign_names(&infos, &native, &captions, &known, &renames, me);
+    let (names, direct): (Vec<String>, Vec<bool>) =
+        assign_names_with_evidence(&infos, &native, &captions, &known, &renames, me).into_iter().unzip();
 
     if let Some(arr) = transcripts["segments"].as_array_mut() {
         for (seg, name) in arr.iter_mut().zip(&names) {
@@ -279,22 +377,11 @@ pub fn attribute_folder(folder: &Path, me: &str, embedder: Option<&mut Embedder>
     std::fs::write(&tmp, serde_json::to_string_pretty(&transcripts)?)?;
     std::fs::rename(&tmp, &transcripts_path)?;
 
-    let metadata = read_json(&folder.join("metadata.json")).unwrap_or_default();
-    let title = metadata["meeting_name"].as_str().unwrap_or("Riunione").to_string();
-    let started = metadata["created_at"]
-        .as_str()
-        .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.with_timezone(&Local))
-        .unwrap_or_else(Local::now);
-    let duration = metadata["duration_seconds"].as_f64().unwrap_or_else(|| segs.last().map_or(0.0, |s| s.end));
-    let lines: Vec<(String, f64, String)> =
-        segs.iter().zip(&names).map(|(s, n)| (n.clone(), s.start, s.text.clone())).collect();
-    let md = folder.join(format!("{}-Trascrizione della riunione.md", super::sanitize_title_for_file(&title)));
-    write_teams_md(&md, &title, started, duration, &lines, &crate::notes::for_md(folder))?;
+    let (title, md) = write_md(folder)?;
 
     Ok(Outcome {
         title,
-        voices: named_voices(&infos, &names, &voices, me),
+        voices: named_voices(&infos, &names, &direct, &voices, me),
         speakers: segs.iter().zip(names).map(|(s, n)| (s.start, n)).collect(),
         md,
     })
@@ -311,13 +398,15 @@ const MIN_NAME_SHARE: f64 = 0.75;
 /// Each remote cluster's dominant final name (by time) with its print; generic labels, clusters
 /// with little speech or no dominant name skipped. The user's own Teams turns are left out: prints
 /// come from system audio, where the user's voice is not, so those turns are caption lag.
-fn named_voices(infos: &[SegmentInfo], names: &[String], voices: &ClusterVoices, me: &str) -> Vec<(String, Vec<f32>)> {
+/// Only `direct` names count (see `assign_names_with_evidence`): the 30 seconds and the share are
+/// of speech Teams, Meet or the user put that name on, not of what was filled in around it.
+fn named_voices(infos: &[SegmentInfo], names: &[String], direct: &[bool], voices: &ClusterVoices, me: &str) -> Vec<(String, Vec<f32>)> {
     voices
         .iter()
         .filter_map(|(c, print)| {
             let mut secs: HashMap<&str, f64> = HashMap::new();
-            for (info, name) in infos.iter().zip(names) {
-                if info.source == Source::Others && info.cluster == Some(*c) && !super::naming::is_me(name, me) {
+            for ((info, name), direct) in infos.iter().zip(names).zip(direct) {
+                if *direct && info.source == Source::Others && info.cluster == Some(*c) && !super::naming::is_me(name, me) {
                     *secs.entry(name.as_str()).or_default() += info.end - info.start;
                 }
             }
@@ -338,8 +427,23 @@ mod tests {
     fn my_own_teams_name_is_never_learned() {
         let infos = [SegmentInfo { seq: 0, start: 0.0, end: 40.0, source: Source::Others, cluster: Some(0) }];
         let voices = ClusterVoices::from([(0, vec![1.0; 4])]);
-        assert!(named_voices(&infos, &["Manuguerra Vito".into()], &voices, "Manuguerra").is_empty());
-        assert_eq!(named_voices(&infos, &["Rossi Mario".into()], &voices, "Manuguerra").len(), 1);
+        assert!(named_voices(&infos, &["Manuguerra Vito".into()], &[true], &voices, "Manuguerra").is_empty());
+        assert_eq!(named_voices(&infos, &["Rossi Mario".into()], &[true], &voices, "Manuguerra").len(), 1);
+    }
+
+    #[test]
+    fn a_name_filled_in_or_recalled_teaches_nothing() {
+        // Twenty minutes of one voice; Teams named two short segments, the rest is filled in.
+        let infos: Vec<SegmentInfo> =
+            (0..40).map(|i| SegmentInfo { seq: i, start: i as f64 * 30.0, end: i as f64 * 30.0 + 28.0, source: Source::Others, cluster: Some(0) }).collect();
+        let names = vec!["Verdi Anna".to_string(); 40];
+        let voices = ClusterVoices::from([(0, vec![1.0; 4])]);
+        let mut direct = vec![false; 40];
+        assert!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").is_empty(), "recalled by the memory only");
+        direct[3] = true;
+        assert!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").is_empty(), "28 s said by Teams: too little");
+        direct[4] = true;
+        assert_eq!(named_voices(&infos, &names, &direct, &voices, "Manuguerra").len(), 1, "56 s said by Teams");
     }
 
     #[test]
@@ -353,7 +457,8 @@ mod tests {
                     (SegmentInfo { seq: 0, start: t - secs, end: t, source: Source::Others, cluster: Some(0) }, n.to_string())
                 })
                 .unzip();
-            named_voices(&infos, &names, &ClusterVoices::from([(0, vec![1.0; 4])]), "Manuguerra").into_iter().map(|v| v.0).collect()
+            let direct = vec![true; names.len()];
+            named_voices(&infos, &names, &direct, &ClusterVoices::from([(0, vec![1.0; 4])]), "Manuguerra").into_iter().map(|v| v.0).collect()
         };
         // Laptop speakers, check formazione 2 Nov: one cluster, three remote voices.
         assert!(learned(&[("Paola Neri", 156.0), ("Greco Luigi", 133.0), ("Manuguerra Vito", 76.0), ("Ricci Dario", 25.0)]).is_empty());
@@ -394,6 +499,36 @@ mod tests {
         sys[96000..128000].copy_from_slice(&tone(500.0, 2.0, 0.3));
         write_track(&dir.join(MIC_TRACK), &mic);
         write_track(&dir.join(SYS_TRACK), &sys);
+    }
+
+    #[test]
+    fn teams_own_transcript_stays_with_the_words_after_a_pause() {
+        // Transcription started at 60 s; the recording was paused at 300 s for 120 s and at
+        // 900 s for 30 s (positions on the transcript, which skips the pauses).
+        let pauses = [(20.0, 500.0), (300.0, 120.0), (900.0, 30.0)]; // the first is before the start
+        let at = |native: f64| off_the_clock(native + 60.0, 60.0, &pauses);
+        assert_eq!(at(100.0), 160.0, "before any pause: only the offset");
+        assert_eq!(at(240.0), 300.0);
+        assert_eq!(at(300.0), 300.0, "said during the pause: where the pause began");
+        assert_eq!(at(360.0 + 40.0), 340.0, "40 s after the resume");
+        assert_eq!(at(240.0 + 120.0 + 600.0 + 30.0 + 5.0), 905.0, "after both pauses");
+
+        let dir = tempfile::tempdir().unwrap();
+        record_pause(dir.path(), 300.0, 120.0);
+        record_pause(dir.path(), 900.0, 30.0);
+        assert_eq!(read_pauses(dir.path()), vec![(300.0, 120.0), (900.0, 30.0)]);
+        assert!(read_pauses(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn tracks_left_beside_a_saved_diarization_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        fixture(dir.path());
+        // Dixit closed between saving the diarization and deleting the tracks.
+        let saved = serde_json::json!({"segments": [{"seq": 0, "start": 0.0, "end": 2.5, "source": "me", "cluster": null}], "voices": {}});
+        std::fs::write(dir.path().join(DIARIZATION_FILE), saved.to_string()).unwrap();
+        attribute_folder(dir.path(), "Manuguerra Vito", None, &Voices::default()).unwrap();
+        assert!(!dir.path().join(MIC_TRACK).exists() && !dir.path().join(SYS_TRACK).exists());
     }
 
     #[test]
@@ -444,6 +579,35 @@ mod tests {
     }
 
     #[test]
+    fn saved_diarization_follows_time_not_sequence_numbers() {
+        let info = |seq, start, end, source, cluster| SegmentInfo { seq, start, end, source, cluster };
+        // Saved on the live transcript: seq 7, 8, 9.
+        let saved = vec![
+            info(7, 0.0, 4.0, Source::Me, None),
+            info(8, 4.5, 20.0, Source::Others, Some(0)),
+            info(9, 21.0, 30.0, Source::Others, Some(1)),
+        ];
+        // After a retranscription: numbered from 0, cut differently, one more segment at the end.
+        let seg = |seq, start, end| Segment { seq, start, end, text: String::new() };
+        let segs = vec![seg(0, 0.2, 3.8), seg(1, 5.0, 12.0), seg(2, 12.0, 19.0), seg(3, 20.5, 29.0), seg(4, 40.0, 42.0)];
+        let got: Vec<(u64, Source, Option<u32>)> =
+            match_saved(&segs, &saved).into_iter().map(|i| (i.seq, i.source, i.cluster)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (0, Source::Me, None),
+                (1, Source::Others, Some(0)),
+                (2, Source::Others, Some(0)),
+                (3, Source::Others, Some(1)),
+                (4, Source::Others, None), // nothing saved there
+            ]
+        );
+        // The same transcript gets its own entries back.
+        let same: Vec<Segment> = saved.iter().map(|i| seg(i.seq, i.start, i.end)).collect();
+        assert_eq!(match_saved(&same, &saved), saved);
+    }
+
+    #[test]
     fn rerun_applies_renames() {
         let dir = tempfile::tempdir().unwrap();
         fixture(dir.path());
@@ -475,6 +639,14 @@ mod tests {
             "segments": [info(1, 0.0, 2.0, "me", None), info(2, 3.0, 40.0, "others", Some(0)), info(3, 41.0, 80.0, "others", Some(1))],
             "voices": {"0": prints[0], "1": prints[1]}});
         std::fs::write(dir.join(DIARIZATION_FILE), d.to_string()).unwrap();
+        // The transcript the diarization was computed on: same times (they are matched by time).
+        let path = dir.join("transcripts.json");
+        let mut t: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for (seg, (start, end)) in t["segments"].as_array_mut().unwrap().iter_mut().zip([(0.0, 2.0), (3.0, 40.0), (41.0, 80.0)]) {
+            seg["audio_start_time"] = start.into();
+            seg["audio_end_time"] = end.into();
+        }
+        std::fs::write(&path, t.to_string()).unwrap();
     }
 
     #[test]

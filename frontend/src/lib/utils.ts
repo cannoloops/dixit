@@ -37,6 +37,9 @@ export function meetingDisplayTitle(title: string): string {
   return title.replace(/\s*\d{2}-\d{2}-\d{4} \d{2}\.\d{2}$/, '') || title;
 }
 
+/** One decimal, with the separator of the interface language. */
+export const decimal = (n: number) => n.toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;

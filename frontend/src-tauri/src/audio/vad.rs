@@ -28,6 +28,9 @@ pub struct ContinuousVadProcessor {
     in_speech: bool,
     processed_samples: usize,
     speech_start_sample: usize,
+    /// Samples of the open speech already handed out by a forced cut (`MAX_OPEN_SPEECH_SAMPLES`).
+    cut_samples: usize,
+    max_open_speech_samples: usize,
     // State tracking for smart logging
     last_logged_state: bool,
 }
@@ -82,6 +85,8 @@ impl ContinuousVadProcessor {
             in_speech: false,
             processed_samples: 0,
             speech_start_sample: 0,
+            cut_samples: 0,
+            max_open_speech_samples: usize::MAX,
             // Initialize state tracking
             last_logged_state: false,
         })
@@ -209,9 +214,11 @@ impl ContinuousVadProcessor {
                     real_sample_count
                 ));
             }
-            let samples = active_speech[..real_sample_count].to_vec();
+            // What a forced cut already handed out is not sent twice.
+            let cut = std::mem::take(&mut self.cut_samples).min(real_sample_count);
+            let samples = active_speech[cut..real_sample_count].to_vec();
             let start_ms =
-                (self.speech_start_sample as f64 / VAD_SAMPLE_RATE as f64) * 1000.0;
+                ((self.speech_start_sample + cut) as f64 / VAD_SAMPLE_RATE as f64) * 1000.0;
             let end_ms = (real_end_sample as f64 / VAD_SAMPLE_RATE as f64) * 1000.0;
 
             debug!("VAD flush: Force-ending speech - start={}ms, end={}ms, duration={}ms, samples={}",
@@ -237,18 +244,26 @@ impl ContinuousVadProcessor {
         Ok(completed_segments)
     }
 
+    /// Closes by force a speech that goes on past 30 seconds. For the live pipeline only: the
+    /// final pass (import, retranscription) keeps whole segments, as before.
+    pub fn cutting_long_speech(mut self) -> Self {
+        self.max_open_speech_samples = MAX_OPEN_SPEECH_SAMPLES;
+        self
+    }
+
     /// Dixit: the speech segment still open (16 kHz samples) and its start in ms, for live partials.
     pub fn open_speech(&self) -> Option<(&[f32], f64)> {
         (self.in_speech && !self.current_speech.is_empty()).then(|| {
-            (self.current_speech.as_slice(), self.speech_start_sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64)
+            (self.current_speech.as_slice(), (self.speech_start_sample + self.cut_samples) as f64 * 1000.0 / VAD_SAMPLE_RATE as f64)
         })
     }
 
     fn process_chunk(&mut self, chunk: &[f32]) -> Result<()> {
         // Track accumulated speech buffer size to detect memory issues
         let current_speech_size = self.current_speech.len();
-        if current_speech_size > 1_000_000 {
-            // More than ~62 seconds of accumulated speech at 16kHz
+        // One line per ~62 seconds (a million samples at 16 kHz) of speech without a pause, not
+        // one per chunk: someone talking for minutes filled the log with these (99% of 64 MB).
+        if large_speech_step(current_speech_size, chunk.len()) {
             warn!("VAD: Accumulated speech buffer is large: {} samples ({:.1}s) - possible memory issue",
                   current_speech_size, current_speech_size as f64 / 16000.0);
         }
@@ -281,6 +296,7 @@ impl ContinuousVadProcessor {
                     // surfaced once per recording, on the final segment — which landed at
                     // ~2x the file duration and sorted to the end of the transcript.
                     self.speech_start_sample = timestamp_ms * VAD_SAMPLE_RATE as usize / 1000;
+                    self.cut_samples = 0;
                     self.current_speech.clear();
                 }
                 VadTransition::SpeechEnd { start_timestamp_ms, end_timestamp_ms, samples } => {
@@ -292,22 +308,26 @@ impl ContinuousVadProcessor {
                     self.in_speech = false;
 
                     // Use samples from VAD transition if available, otherwise use accumulated samples
+                    // The part a forced cut already handed out is not sent twice (the samples
+                    // kept here already start after the cut).
+                    let cut = std::mem::take(&mut self.cut_samples);
                     let speech_samples = if !samples.is_empty() {
-                        samples
+                        samples[cut.min(samples.len())..].to_vec()
                     } else {
                         self.current_speech.clone()
                     };
+                    let start_timestamp_ms = start_timestamp_ms as f64 + cut as f64 * 1000.0 / VAD_SAMPLE_RATE as f64;
 
                     if !speech_samples.is_empty() {
                         let segment = SpeechSegment {
                             samples: speech_samples,
-                            start_timestamp_ms: start_timestamp_ms as f64,
+                            start_timestamp_ms,
                             end_timestamp_ms: end_timestamp_ms as f64,
                             confidence: 0.9, // VAD confidence
                         };
 
                         info!("VAD: Completed speech segment: {:.1}ms duration, {} samples",
-                              end_timestamp_ms - start_timestamp_ms, segment.samples.len());
+                              end_timestamp_ms as f64 - start_timestamp_ms, segment.samples.len());
 
                         self.speech_segments.push_back(segment);
                     }
@@ -323,9 +343,36 @@ impl ContinuousVadProcessor {
         }
 
         self.processed_samples += chunk.len();
+
+        // Someone talking without half a second of pause: the segment is closed all the same.
+        // Open, it grew for the whole monologue: no live text, everything lost in a crash, and
+        // one segment of any length handed to the engine.
+        // ponytail: the cut falls wherever the 30 seconds end, even mid-word (the final pass,
+        // which does not cut, rewrites the text from the audio). Cut at the quietest frame of
+        // the last seconds if the live text shows broken words. Silero still keeps the whole
+        // speech until its pause: a few MB per minute, freed at the pause.
+        if self.in_speech && self.current_speech.len() >= self.max_open_speech_samples {
+            let active = self.session.get_current_speech();
+            if active.len() > self.cut_samples {
+                let start = self.speech_start_sample + self.cut_samples;
+                let samples = active[self.cut_samples..].to_vec();
+                let ms = |sample: usize| sample as f64 * 1000.0 / VAD_SAMPLE_RATE as f64;
+                self.speech_segments.push_back(SpeechSegment {
+                    start_timestamp_ms: ms(start),
+                    end_timestamp_ms: ms(start + samples.len()),
+                    samples,
+                    confidence: 0.8,
+                });
+                self.cut_samples = active.len();
+            }
+            self.current_speech.clear();
+        }
         Ok(())
     }
 }
+
+/// Longest speech kept open before it is closed by force: 30 seconds at 16 kHz.
+const MAX_OPEN_SPEECH_SAMPLES: usize = 30 * VAD_SAMPLE_RATE as usize;
 
 /// Legacy function for backward compatibility - now uses the optimized approach
 pub fn extract_speech_16k(samples_mono_16k: &[f32]) -> Result<Vec<f32>> {
@@ -451,9 +498,23 @@ where
     Ok(all_segments)
 }
 
+/// True on the chunk that takes the open speech buffer past another million samples.
+fn large_speech_step(buffered: usize, chunk: usize) -> bool {
+    const STEP: usize = 1_000_000;
+    buffered / STEP > buffered.saturating_sub(chunk) / STEP
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_minutes_without_a_pause_log_two_lines_not_six_thousand() {
+        let chunk = 480; // 30 ms at 16 kHz
+        let chunks = 3 * 60 * 16_000 / chunk;
+        let lines = (1..=chunks).filter(|n| large_speech_step(n * chunk, chunk)).count();
+        assert_eq!(lines, 2);
+    }
 
     /// Generate synthetic speech-like audio with alternating speech/silence
     fn generate_test_audio_with_speech(duration_seconds: f32, sample_rate: u32) -> Vec<f32> {
@@ -649,6 +710,37 @@ mod tests {
         let mut samples = vec![0.0f32; silence_samples];
         samples.extend_from_slice(&speech);
         samples
+    }
+
+    #[test]
+    fn speech_without_a_pause_is_cut_at_the_limit() {
+        // 20 s of silence, then 3 s of speech; the limit is lowered to half a second (silero
+        // does not take a synthetic signal for speech for 30).
+        let speech = generate_late_speech_audio(20.0, 3.0, 16000);
+        // The speech still open when the audio ends, and the speech closed by a pause.
+        for (audio, open_at_the_end) in [(speech.clone(), true), ([speech, vec![0.0; 3 * 16000]].concat(), false)] {
+            let mut processor = ContinuousVadProcessor::new(16000, 2000).unwrap().cutting_long_speech();
+            processor.max_open_speech_samples = 8000;
+            let mut segments = processor.process_audio(&audio).unwrap();
+            assert_eq!(processor.in_speech, open_at_the_end, "or this case proves nothing");
+            assert!(segments.len() >= 3, "segments come out before the speech ends: {}", segments.len());
+            segments.extend(processor.flush().unwrap());
+            // The first also carries what was said before silero called it speech.
+            assert!(segments[1..].iter().all(|s| s.samples.len() <= 8000 + 512), "cut at the limit");
+            // Put back together they are the audio from where the speech began: nothing twice,
+            // nothing dropped, each at its own instant.
+            let start = (segments[0].start_timestamp_ms * 16.0).round() as usize;
+            assert!(start >= 19 * 16000, "{start}");
+            let mut at = start;
+            for s in &segments {
+                assert_eq!((s.start_timestamp_ms * 16.0).round() as usize, at);
+                assert!(s.samples[..] == audio[at..at + s.samples.len()], "segment at {at} is not that audio");
+                at += s.samples.len();
+            }
+            assert!(at >= 22 * 16000, "all the speech is there: {at}");
+        }
+        // The final pass keeps whole segments: only the live pipeline asks for the cut.
+        assert_eq!(ContinuousVadProcessor::new(16000, 2000).unwrap().max_open_speech_samples, usize::MAX);
     }
 
     /// `speech_start_sample` records where the current utterance began, so it can

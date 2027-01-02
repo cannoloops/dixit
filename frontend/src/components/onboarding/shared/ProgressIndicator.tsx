@@ -28,7 +28,7 @@ export function ProgressIndicator({ current, total, onStepClick }: ProgressIndic
                 disabled={!isClickable}
                 aria-label={isClickable ? t('goToStep', { step }) : t('stepOf', { current: step, total })}
                 aria-current={isCurrent ? 'step' : undefined}
-                className="group flex h-6 w-full items-center rounded-sm focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default"
+                className="group flex h-6 w-full items-center rounded-sm focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default"
               >
                 <span
                   className={cn(

@@ -49,6 +49,15 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   // Sidebar context
   const { setCurrentMeeting, setMeetings, meetings: sidebarMeetings } = useSidebar();
 
+  // A rename from the sidebar reaches the open meeting (header and "Copy").
+  const sidebarTitle = sidebarMeetings.find((m: CurrentMeeting) => m.id === meeting.id)?.title;
+  // Only a change counts: at mount the list may be older than the row just read.
+  const seenSidebarTitle = useRef(sidebarTitle);
+  useEffect(() => {
+    if (sidebarTitle && seenSidebarTitle.current && sidebarTitle !== seenSidebarTitle.current) setMeetingTitle(sidebarTitle);
+    seenSidebarTitle.current = sidebarTitle;
+  }, [sidebarTitle]);
+
   // Sync aiSummary state when summaryData prop changes (fixes display of fetched summaries)
   useEffect(() => {
     console.log('[useMeetingData] Syncing summary data from prop:', summaryData ? 'present' : 'null');
@@ -73,6 +82,7 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
       meetingId: meeting.id,
       summary: formattedSummary,
     });
+    markSummaryEdited(meeting.id, true);
   }, [meeting.id, meetingTitle]);
 
   const saveAllChanges = useCallback(async () => {
@@ -86,7 +96,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
         await handleSaveSummary(aiSummary);
       }
 
-      markSummaryEdited(meeting.id, true);
       toast.success(t('changesSaved'));
     } catch (error) {
       console.error('Failed to save changes:', error);

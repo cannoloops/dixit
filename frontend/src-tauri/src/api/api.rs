@@ -50,6 +50,10 @@ pub struct TranscriptSearchResult {
     #[serde(rename = "matchContext")]
     pub match_context: String,
     pub timestamp: String,
+    /// The index of the transcript line the match starts at (same as the MCP tool's
+    /// `transcript_offset`); absent when the match is in the summary.
+    #[serde(rename = "transcriptOffset", default, skip_serializing_if = "Option::is_none")]
+    pub transcript_offset: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -391,21 +395,31 @@ pub async fn api_search_transcripts<R: Runtime>(
         auth_token.is_some()
     );
 
-    let pool = state.db_manager.pool();
+    search_results(state.db_manager.pool(), &query).await
+}
 
-    match TranscriptsRepository::search_transcripts(pool, &query).await {
-        Ok(results) => {
-            log_info!(
-                "Search completed successfully with {} results.",
-                results.len()
-            );
-            Ok(results)
-        }
-        Err(e) => {
-            log_error!("Error searching transcripts for query '{}': {}", query, e);
-            Err(format!("Failed to search transcripts: {}", e))
+/// What the sidebar gets: one result per meeting from the same search as the MCP tool
+/// (words in any order, notes and summaries too).
+pub(crate) async fn search_results(pool: &sqlx::SqlitePool, query: &str) -> Result<Vec<TranscriptSearchResult>, String> {
+    let hits = crate::mcp_tools::sidebar_search(pool, query).await.map_err(|e| {
+        log_error!("Error searching transcripts for query '{}': {}", query, e);
+        format!("Failed to search transcripts: {}", e)
+    })?;
+    let mut results = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let meeting: Option<(String, String)> = sqlx::query_as("SELECT title, CAST(created_at AS TEXT) FROM meetings WHERE id = ?")
+            .bind(&hit.meeting_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("Failed to search transcripts: {}", e))?;
+        if let Some((title, timestamp)) = meeting {
+            let transcript_offset = crate::mcp_tools::transcript_offset(pool, &hit).await.map_err(|e| format!("Failed to search transcripts: {}", e))?;
+            // The sidebar shows the excerpt as plain text: no `**` around the words found.
+            results.push(TranscriptSearchResult { id: hit.meeting_id, title, match_context: hit.excerpt.replace("**", ""), timestamp, transcript_offset });
         }
     }
+    log_info!("Search completed successfully with {} results.", results.len());
+    Ok(results)
 }
 
 #[tauri::command]
@@ -793,6 +807,7 @@ pub async fn api_delete_meeting<R: Runtime>(
     match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
+            crate::search::kick(); // out of the search results now, not at the next round
             // "kept" (not asked), "trashed", "missing", "busy", "outside", "shared" or "failed".
             let (folder_outcome, folder_error) = if move_folder_to_trash {
                 trash_meeting_folder(&app, folder.as_deref(), shared).await
@@ -994,6 +1009,7 @@ pub async fn api_save_meeting_title<R: Runtime>(
     match MeetingsRepository::update_meeting_title(pool, &meeting_id, &title).await {
         Ok(true) => {
             log_info!("Successfully saved meeting title");
+            crate::search::kick();
             Ok(serde_json::json!({"message": "Meeting title saved successfully"}))
         }
         Ok(false) => {

@@ -59,12 +59,15 @@ impl DecodedAudio {
     /// Performs mono conversion, normalization, and resampling. Large files
     /// (>5 min at 48kHz) use chunked sinc resampling to keep memory bounded
     /// while preserving audio quality for downstream VAD and transcription.
-    pub fn to_whisper_format(&self) -> Vec<f32> {
+    ///
+    /// Takes the audio by value: three and a half hours at 48 kHz are 2.4 GB, and a mono
+    /// recording was copied whole here before being resampled.
+    pub fn to_whisper_format(self) -> Vec<f32> {
         self.to_whisper_format_with_progress(None)
     }
 
     /// Convert decoded audio to Whisper format with optional progress callback
-    pub fn to_whisper_format_with_progress(&self, progress_callback: Option<ProgressCallback>) -> Vec<f32> {
+    pub fn to_whisper_format_with_progress(self, progress_callback: Option<ProgressCallback>) -> Vec<f32> {
         // Step 1: Convert to mono if needed
         let mono_samples = if self.channels > 1 {
             info!(
@@ -74,7 +77,7 @@ impl DecodedAudio {
             );
             audio_to_mono(&self.samples, self.channels)
         } else {
-            self.samples.clone()
+            self.samples
         };
 
         // Step 1.5: Normalize samples to valid range (-1.0 to 1.0)

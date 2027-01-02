@@ -37,8 +37,12 @@ import { LANGUAGES } from '@/constants/languages';
 import { displayName } from '@/components/LanguageSelection';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import { Progress } from '../ui/progress';
+import { stageLabel } from '@/lib/batchStage';
+import { getAudioFormatsDisplayList } from '@/constants/audioFormats';
 import { t } from '@/i18n/recording';
 import { t as tApp } from '@/i18n/app';
+import { formatBytes } from '@/lib/utils';
+import { userError } from '@/lib/userError';
 
 
 interface ImportAudioDialogProps {
@@ -57,13 +61,6 @@ function formatDuration(seconds: number): string {
     return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   }
   return `${minutes}:${secs.toString().padStart(2, '0')}`;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 export function ImportAudioDialog({
@@ -125,6 +122,7 @@ export function ImportAudioDialog({
   } = useImportAudio({
     onComplete: handleImportComplete,
     onError: handleImportError,
+    onBackgroundComplete: refetchMeetings,
   });
 
   // Reset state only when dialog transitions from closed to open
@@ -200,7 +198,10 @@ export function ImportAudioDialog({
 
   const handleCancel = async () => {
     if (isProcessing) {
-      await cancelImport();
+      if (!(await cancelImport())) {
+        toast.error(t('cancelFailed'));
+        return;
+      }
       toast.info(t('importCancelled'));
     }
     onOpenChange(false);
@@ -277,7 +278,7 @@ export function ImportAudioDialog({
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium">{fileInfo.filename}</p>
                       <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">
-                        {formatDuration(fileInfo.duration_seconds)} · {formatFileSize(fileInfo.size_bytes)} · {fileInfo.format}
+                        {formatDuration(fileInfo.duration_seconds)} · {formatBytes(fileInfo.size_bytes)} · {fileInfo.format}
                       </p>
                     </div>
                     <Button variant="ghost" size="sm" onClick={handleSelectFile}>
@@ -305,7 +306,7 @@ export function ImportAudioDialog({
                     {status === 'validating' ? <Loader2 className="animate-spin" /> : <Upload />}
                     {status === 'validating' ? t('validating') : t('selectAudioFile')}
                   </Button>
-                  <p className="mt-2 text-xs text-muted-foreground">MP4, WAV, MP3, FLAC, OGG, MKV, WebM, WMA</p>
+                  <p className="mt-2 text-xs text-muted-foreground">{getAudioFormatsDisplayList()}</p>
                 </div>
               )}
 
@@ -332,7 +333,7 @@ export function ImportAudioDialog({
                         </div>
                         {!isParakeetModel ? (
                           <Select value={selectedLang} onValueChange={setSelectedLang}>
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full" aria-label={t('language')}>
                               <SelectValue placeholder={t('selectLanguage')} />
                             </SelectTrigger>
                             <SelectContent className="max-h-60">
@@ -360,7 +361,7 @@ export function ImportAudioDialog({
                             onValueChange={setSelectedModelKey}
                             disabled={loadingModels}
                           >
-                            <SelectTrigger className="w-full">
+                            <SelectTrigger className="w-full" aria-label={t('model')}>
                               <SelectValue placeholder={loadingModels ? t('loadingModels') : t('selectModel')} />
                             </SelectTrigger>
                             <SelectContent>
@@ -388,7 +389,7 @@ export function ImportAudioDialog({
             <div className="space-y-1">
               <Progress value={Math.min(progress.progress_percentage, 100)} className="h-1.5" />
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{progress.stage}</span>
+                <span>{stageLabel(progress.stage)}</span>
                 <span className="tabular-nums">{Math.round(progress.progress_percentage)}%</span>
               </div>
             </div>
@@ -396,7 +397,9 @@ export function ImportAudioDialog({
 
           {/* Error display */}
           {error && (
-            <p className="rounded-md border border-error/40 px-3 py-2 text-sm text-error">{error}</p>
+            <p role="alert" className="rounded-md border border-error/40 px-3 py-2 text-sm text-error">
+              <span className="font-medium">{t('importFailed')}.</span> {userError(error)}
+            </p>
           )}
         </div>
 

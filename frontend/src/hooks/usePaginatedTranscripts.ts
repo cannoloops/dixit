@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "@/i18n/recording";
@@ -143,7 +144,17 @@ export function usePaginatedTranscripts({
         } catch (err) {
             if (!isCurrentRequest(requestId)) return [];
             console.error('Failed to load transcripts:', err);
-            setError(t('loadTranscriptFailed'));
+            if (append) {
+                // Le righe già caricate restano; senza questo stop lo scroll riproverebbe all'infinito.
+                setHasMore(false);
+                toast.error(t('loadTranscriptFailed'), {
+                    id: 'load-more-failed',
+                    duration: Infinity,
+                    action: { label: t('retry'), onClick: () => { if (isCurrentRequest(requestId)) setHasMore(true); } },
+                });
+            } else {
+                setError(t('loadTranscriptFailed'));
+            }
             return [];
         }
     }, [meetingId, isCurrentRequest]);

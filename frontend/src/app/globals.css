@@ -255,7 +255,7 @@
       --muted-foreground: 223 4% 68%;
       --accent: 240 3% 24%;
       --accent-foreground: 240 4% 95%;
-      --destructive: 358 82% 68%;
+      --destructive: 358 82% 72%;
       --destructive-foreground: 240 2% 10%;
       --success: 82 67% 47%;         /* verde #8DC928 */
       --border: 228 4% 26%;
@@ -272,7 +272,7 @@
       --rail-accent: 191 63% 61%;
       --rail-live: 358 100% 68%;
 
-      --live: 358 100% 68%;
+      --live: 358 100% 72%;
       --live-foreground: 240 2% 10%;
 
       --speaker-me: 82 67% 47%;
@@ -367,5 +367,15 @@
   /* Disable scrolling on any BlockNote wrapper elements */
   [data-node-type] {
     overflow: visible !important;
+  }
+}
+
+/* Reduced motion: no movement. Spinners stay, they are the only sign that something is running. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.animate-spin), ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

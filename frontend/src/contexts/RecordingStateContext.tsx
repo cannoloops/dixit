@@ -3,6 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
+import { listen } from '@tauri-apps/api/event';
 import { t } from '@/i18n/recording';
 
 /**
@@ -257,6 +258,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     let unlistenFailed: (() => void) | undefined;
     let unlistenMicUnavailable: (() => void) | undefined;
     let unlistenExhausted: (() => void) | undefined;
+    // Errori audio: il core manda un testo già tradotto («titolo. corpo»), mostrato così com'è.
+    const audioError = listen('recording-error', (event) => {
+      console.error('[RecordingStateContext] recording-error →', event.payload);
+      toast.error(String(event.payload), { id: 'recording-error', duration: Infinity });
+    });
+    audioError.catch((e) => console.error('[RecordingStateContext] recording-error listener failed:', e));
 
     const setup = async () => {
       try {
@@ -326,6 +333,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
       unlistenFailed?.();
       unlistenMicUnavailable?.();
       unlistenExhausted?.();
+      audioError.then((stop) => stop(), () => {});
     };
   }, []);
 

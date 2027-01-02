@@ -27,11 +27,16 @@ pub fn api_set_auto_summary(enabled: bool) {
     AUTO_SUMMARY.store(enabled, Ordering::SeqCst);
 }
 
-/// Real names only: the diarization's "Parlante X" / "Altri" labels end up listed as participants.
+/// Real names only: the diarization's "Parlante X" / "Altri" labels, and the "Relatore 1" /
+/// "Speaker 1" Teams gives to a voice it cannot name, end up listed as participants.
 pub(crate) fn is_named(speaker: &str) -> bool {
     let s = speaker.trim();
     let generic = s == "Altri"
-        || s.strip_prefix("Parlante ").is_some_and(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_uppercase()));
+        || ["Parlante ", "Relatore ", "Speaker "].iter().any(|prefix| {
+            s.strip_prefix(prefix).is_some_and(|l| {
+                !l.is_empty() && (l.chars().all(|c| c.is_ascii_uppercase()) || l.chars().all(|c| c.is_ascii_digit()))
+            })
+        });
     !s.is_empty() && !generic
 }
 
@@ -197,9 +202,11 @@ pub(crate) async fn transcript_text(pool: &SqlitePool, meeting_id: &str) -> Resu
         .join("\n"))
 }
 
-/// A summary already pending, running or done since the recording stopped.
-fn started_after_stop(status: &str, start_time: Option<DateTime<Utc>>, stopped_at: DateTime<Utc>) -> bool {
-    let live = matches!(status.to_ascii_lowercase().as_str(), "pending" | "processing" | "completed");
+/// A summary already pending, running or done since the recording stopped. One that failed or
+/// was stopped counts when it still holds a text (`has_result`): the summary it was replacing,
+/// put back, which the user may have edited. A resume must not write over it.
+fn started_after_stop(status: &str, has_result: bool, start_time: Option<DateTime<Utc>>, stopped_at: DateTime<Utc>) -> bool {
+    let live = has_result || matches!(status.to_ascii_lowercase().as_str(), "pending" | "processing" | "completed");
     live && start_time.is_some_and(|t| t >= stopped_at)
 }
 
@@ -232,7 +239,7 @@ pub async fn after_final_transcript<R: Runtime>(app: &AppHandle<R>, folder: &Pat
     // The first summary wins: one the user started meanwhile (Genera) is not replaced.
     // ponytail: check-then-start is not atomic; a click in the same instant can still race it.
     if let Ok(Some(process)) = SummaryProcessesRepository::get_summary_data(&pool, &meeting_id).await {
-        if started_after_stop(&process.status, process.start_time, stopped_at) {
+        if started_after_stop(&process.status, process.result.as_deref().is_some_and(|r| !r.trim().is_empty()), process.start_time, stopped_at) {
             return info!("Auto summary skipped for {meeting_id}: a summary is already {}", process.status);
         }
     }
@@ -317,14 +324,16 @@ mod tests {
         let after = Some(stop + chrono::Duration::seconds(5));
         let before = Some(stop - chrono::Duration::hours(1));
         for status in ["pending", "processing", "completed", "PROCESSING"] {
-            assert!(super::started_after_stop(status, after, stop), "{status}");
+            assert!(super::started_after_stop(status, false, after, stop), "{status}");
         }
         // Failed or cancelled attempts, and summaries of an older recording, do not block it.
         for status in ["failed", "error", "cancelled"] {
-            assert!(!super::started_after_stop(status, after, stop), "{status}");
+            assert!(!super::started_after_stop(status, false, after, stop), "{status}");
+            // ...unless the summary they were replacing is still there, maybe edited by the user.
+            assert!(super::started_after_stop(status, true, after, stop), "{status} with a text");
         }
-        assert!(!super::started_after_stop("completed", before, stop));
-        assert!(!super::started_after_stop("pending", None, stop));
+        assert!(!super::started_after_stop("completed", true, before, stop));
+        assert!(!super::started_after_stop("pending", false, None, stop));
     }
 
     #[test]
@@ -373,7 +382,8 @@ mod tests {
     fn generic_speaker_labels_are_dropped() {
         assert!(super::is_named("Manuguerra"));
         assert!(super::is_named("Parlante Rossi"));
-        for label in ["Parlante A", "Parlante AK", "Altri", " "] {
+        assert!(super::is_named("Relatore Rossi"));
+        for label in ["Parlante A", "Parlante AK", "Altri", " ", "Relatore 1", "Speaker 12", "Speaker B"] {
             assert!(!super::is_named(label), "{label}");
         }
     }

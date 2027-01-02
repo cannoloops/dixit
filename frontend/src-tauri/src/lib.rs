@@ -493,6 +493,12 @@ pub fn run() {
     }
 
     builder
+        .menu(tray::app_menu)
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == tray::APP_QUIT_ID {
+                app.exit(0);
+            }
+        })
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
@@ -697,6 +703,7 @@ pub fn run() {
             whisper_engine::commands::whisper_transcribe_audio,
             whisper_engine::commands::whisper_get_models_directory,
             base_models::base_models_missing_bytes,
+            base_models::base_models_state,
             base_models::base_models_download,
             base_models::model_tiers,
             base_models::model_tier_set,
@@ -823,10 +830,6 @@ pub fn run() {
             audio::recording_preferences::get_default_recordings_folder_path,
             audio::recording_preferences::open_recordings_folder,
             audio::recording_preferences::select_recording_folder,
-            audio::recording_preferences::get_available_audio_backends,
-            audio::recording_preferences::get_current_audio_backend,
-            audio::recording_preferences::set_audio_backend,
-            audio::recording_preferences::get_audio_backend_info,
             // Language preference commands
             set_language_preference,
             // Notification system commands
@@ -897,6 +900,8 @@ pub fn run() {
             teams::mic_muted,
             teams::teams_request_native_transcription,
             notes::recording_note_add,
+            notes::recording_note_update,
+            notes::recording_note_delete,
             notes::recording_notes_list,
             notes::meeting_notes_list,
             notes::meeting_note_update,
@@ -913,6 +918,23 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
                     tray::focus_main_window(_app_handle);
+                }
+                // Dixit: quitting while recording first stops and saves it, then quits.
+                tauri::RunEvent::ExitRequested { api, code, .. } => {
+                    static SAVE_ATTEMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    static SAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    use audio::recording_commands as rc;
+                    if rc::should_hold_exit(code, rc::exit_would_lose_a_recording(), SAVE_ATTEMPTED.load(Ordering::SeqCst)) {
+                        api.prevent_exit();
+                        if !SAVING.swap(true, Ordering::SeqCst) {
+                            let app = _app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                rc::stop_and_save_before_exit(&app).await;
+                                SAVE_ATTEMPTED.store(true, Ordering::SeqCst);
+                                app.exit(0);
+                            });
+                        }
+                    }
                 }
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");

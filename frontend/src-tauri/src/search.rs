@@ -82,8 +82,22 @@ pub fn chunks(m: &Meeting) -> Vec<Chunk> {
         start_ms: Some(n.offset_ms),
         text: n.text.trim().to_string(),
     }));
-    let mut para = String::new();
+    // A section title stays with the paragraph under it: alone it matched nothing useful, and
+    // the paragraph lost the name of its section.
+    let is_heading = |p: &str| !p.contains('\n') && (p.starts_with('#') || (p.starts_with("**") && p.ends_with("**") && p.matches("**").count() == 2));
+    let (mut units, mut after_heading): (Vec<String>, bool) = (Vec::new(), false);
     for p in m.summary.as_deref().unwrap_or_default().split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
+        match units.last_mut() {
+            Some(last) if after_heading => {
+                last.push_str("\n\n");
+                last.push_str(p);
+            }
+            _ => units.push(p.to_string()),
+        }
+        after_heading = is_heading(p);
+    }
+    let mut para = String::new();
+    for p in units.iter().map(String::as_str) {
         if !para.is_empty() && para.chars().count() + p.chars().count() > 2 * CHUNK_CHARS {
             out.push(Chunk { kind: "summary", start_ms: None, text: std::mem::take(&mut para) });
         }
@@ -101,6 +115,18 @@ pub fn chunks(m: &Meeting) -> Vec<Chunk> {
 /// FTS5 expression for what the user typed: "quoted" words are a phrase, every other word is a
 /// prefix ("perf" finds "performance"), all joined with AND (`any` = OR). None when empty.
 pub fn fts_query(q: &str, any: bool) -> Option<String> {
+    // ponytail: a short list of Italian and English function words, dropped when the query has
+    // other words ("problemi con la VPN" ranked chunks full of "la" and "con"). A real stop-word
+    // tokenizer in the FTS table would need the index rebuilt; move there if this list grows.
+    const STOP_WORDS: &[&str] = &[
+        "a", "ad", "al", "alla", "alle", "che", "chi", "con", "cosa", "da", "dal", "dei", "del", "della", "delle", "di", "e", "ed",
+        "gli", "i", "il", "in", "la", "le", "lo", "nel", "nella", "per", "su", "sul", "sulla", "sulle", "tra", "un", "una", "uno",
+        "an", "and", "at", "by", "for", "from", "of", "on", "or", "the", "to", "with",
+    ];
+    let has_content = q.split('"').enumerate().any(|(i, part)| {
+        let mut words = part.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+        if i % 2 == 1 { words.next().is_some() } else { words.any(|w| !STOP_WORDS.contains(&w.to_lowercase().as_str())) }
+    });
     let mut terms = Vec::new();
     for (i, part) in q.split('"').enumerate() {
         let words: Vec<&str> = part.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
@@ -108,7 +134,8 @@ pub fn fts_query(q: &str, any: bool) -> Option<String> {
             terms.push(format!("\"{}\"", words.join(" ")));
         } else if i % 2 == 0 {
             // Short words stay exact: "di"* would match half the transcript.
-            terms.extend(words.iter().map(|w| if w.chars().count() >= 3 { format!("\"{w}\"*") } else { format!("\"{w}\"") }));
+            let kept = words.iter().filter(|w| !has_content || !STOP_WORDS.contains(&w.to_lowercase().as_str()));
+            terms.extend(kept.map(|w| if w.chars().count() >= 3 { format!("\"{w}\"*") } else { format!("\"{w}\"") }));
         }
     }
     (!terms.is_empty()).then(|| terms.join(if any { " OR " } else { " AND " }))
@@ -124,9 +151,13 @@ struct ClassicRow {
     rank: f64,
 }
 
-pub async fn search_classic(pool: &SqlitePool, q: &str, limit: i64, meeting: Option<&str>) -> Result<Vec<Hit>> {
-    // All words first; if nothing contains all of them, any of them.
+/// `any_word`: when nothing holds all the words, the chunks with any of them (not for the app's
+/// sidebar: it lists by date, and a hundred meetings with one word of five are noise there).
+pub async fn search_classic(pool: &SqlitePool, q: &str, limit: i64, meeting: Option<&str>, any_word: bool) -> Result<Vec<Hit>> {
     for any in [false, true] {
+        if any && !any_word {
+            break;
+        }
         let Some(expr) = fts_query(q, any) else { return Ok(vec![]) };
         let rows: Vec<ClassicRow> = sqlx::query_as(
             "SELECT c.id, c.meeting_id, c.kind, c.start_ms,
@@ -226,6 +257,14 @@ pub fn fuse(lists: Vec<Vec<Hit>>, limit: usize) -> Vec<Hit> {
     hits
 }
 
+/// Bump when `chunks` cuts the text differently: the next sync then rebuilds every meeting's
+/// chunks (vectors of chunks whose text did not change are kept, the rest are embedded again).
+const INDEX_VERSION: u32 = 2;
+
+fn stamp(b: &library::Brief) -> String {
+    format!("v{INDEX_VERSION}|{}", b.stamp())
+}
+
 /// Replaces the meeting's chunks (keeping embeddings of unchanged text) and records its stamp.
 pub async fn reindex_meeting(pool: &SqlitePool, m: &Meeting) -> Result<()> {
     let kept: HashMap<String, Vec<u8>> =
@@ -249,7 +288,7 @@ pub async fn reindex_meeting(pool: &SqlitePool, m: &Meeting) -> Result<()> {
     }
     sqlx::query("INSERT INTO search_index_state (meeting_id, stamp) VALUES (?, ?) ON CONFLICT(meeting_id) DO UPDATE SET stamp = excluded.stamp")
         .bind(&m.brief.id)
-        .bind(m.brief.stamp())
+        .bind(stamp(&m.brief))
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
@@ -263,7 +302,7 @@ pub async fn sync_text(pool: &SqlitePool) -> Result<usize> {
         sqlx::query_as::<_, (String, String)>("SELECT meeting_id, stamp FROM search_index_state").fetch_all(pool).await?.into_iter().collect();
     let mut done = 0;
     for b in library::briefs(pool).await? {
-        if states.get(&b.id) != Some(&b.stamp()) {
+        if states.get(&b.id) != Some(&stamp(&b)) {
             if let Some(m) = library::load(pool, &b.id).await? {
                 reindex_meeting(pool, &m).await?;
                 done += 1;
@@ -410,10 +449,25 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_heading_stays_with_its_section() {
+        let long = "parola ".repeat(95); // 665 chars: more than a chunk holds beside anything else
+        let summary = format!("**Riepilogo**\n\n{long}\n\n**Decisioni**\n\n{long}\n\n## Prossimi passi\n\n- Rossi invia il piano");
+        let c = chunks(&meeting_with(vec![], vec![], Some(&summary)));
+        let texts: Vec<&str> = c.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(texts[0].starts_with("**Riepilogo**\n\nparola"));
+        assert!(texts[1].starts_with("**Decisioni**\n\nparola"));
+        assert_eq!(texts[2], "## Prossimi passi\n\n- Rossi invia il piano");
+    }
+
+    #[test]
     fn fts_query_handles_phrases_prefixes_and_junk() {
-        assert_eq!(fts_query("problemi di performance", false).unwrap(), r#""problemi"* AND "di" AND "performance"*"#);
-        assert_eq!(fts_query(r#"il "piano di rilascio" luglio"#, false).unwrap(), r#""il" AND "piano di rilascio" AND "luglio"*"#);
-        assert_eq!(fts_query("a OR b", true).unwrap(), r#""a" OR "OR" OR "b""#); // operators are just words
+        // function words go when something else is left; inside a phrase they stay
+        assert_eq!(fts_query("problemi di performance", false).unwrap(), r#""problemi"* AND "performance"*"#);
+        assert_eq!(fts_query("Problemi con la VPN", true).unwrap(), r#""Problemi"* OR "VPN"*"#);
+        assert_eq!(fts_query(r#"il "piano di rilascio" luglio"#, false).unwrap(), r#""piano di rilascio" AND "luglio"*"#);
+        assert_eq!(fts_query("di che cosa", false).unwrap(), r#""di" AND "che"* AND "cosa"*"#); // nothing else to search for
+        assert_eq!(fts_query("x OR y", true).unwrap(), r#""x" OR "y""#); // operators are just words
         assert_eq!(fts_query(r#"x" NEAR(y"#, false).unwrap(), r#""x" AND "NEAR y""#); // an unclosed quote is a phrase
         assert_eq!(fts_query("  ?! ", false), None);
     }
@@ -429,23 +483,26 @@ mod tests {
         sqlx::query("INSERT INTO meeting_note_entries VALUES ('n1', 'm2', 'Ricordare il piano di rilascio', 9000, 'a', 'b')").execute(&p).await.unwrap();
         assert_eq!(sync_text(&p).await.unwrap(), 2);
         assert_eq!(sync_text(&p).await.unwrap(), 0); // nothing changed
+        // an index written before the chunking changed is rebuilt in full
+        sqlx::query("UPDATE search_index_state SET stamp = substr(stamp, instr(stamp, '|') + 1)").execute(&p).await.unwrap();
+        assert_eq!(sync_text(&p).await.unwrap(), 2);
 
         // accents: "perche" finds "Perché"; the excerpt highlights it and keeps the instant
-        let h = search_classic(&p, "perche", 10, None).await.unwrap();
+        let h = search_classic(&p, "perche", 10, None, true).await.unwrap();
         assert_eq!(h.len(), 1);
         assert_eq!((h[0].meeting_id.as_str(), h[0].start_ms, h[0].kind.as_str()), ("m1", Some(1000), "transcript"));
         assert!(h[0].excerpt.contains("**Perché**"), "{}", h[0].excerpt);
         // phrase: only the note has "piano di rilascio" in that order
-        let h = search_classic(&p, "\"piano di rilascio\"", 10, None).await.unwrap();
+        let h = search_classic(&p, "\"piano di rilascio\"", 10, None, true).await.unwrap();
         assert_eq!((h.len(), h[0].kind.as_str(), h[0].start_ms), (1, "note", Some(9000)));
         // prefix, and the meeting filter
-        assert_eq!(search_classic(&p, "perf", 10, None).await.unwrap().len(), 1);
-        assert_eq!(search_classic(&p, "rilascio", 10, Some("m2")).await.unwrap().len(), 2); // transcript line + note
+        assert_eq!(search_classic(&p, "perf", 10, None, true).await.unwrap().len(), 1);
+        assert_eq!(search_classic(&p, "rilascio", 10, Some("m2"), true).await.unwrap().len(), 2); // transcript line + note
         // all words must match, else any of them does
-        assert_eq!(search_classic(&p, "rilascio luglio", 10, None).await.unwrap()[0].meeting_id, "m1");
-        assert_eq!(search_classic(&p, "rilascio xyzzy", 10, None).await.unwrap().len(), 3);
-        assert!(search_classic(&p, "xyzzy", 10, None).await.unwrap().is_empty());
-        assert!(search_classic(&p, "?!", 10, None).await.unwrap().is_empty());
+        assert_eq!(search_classic(&p, "rilascio luglio", 10, None, true).await.unwrap()[0].meeting_id, "m1");
+        assert_eq!(search_classic(&p, "rilascio xyzzy", 10, None, true).await.unwrap().len(), 3);
+        assert!(search_classic(&p, "xyzzy", 10, None, true).await.unwrap().is_empty());
+        assert!(search_classic(&p, "?!", 10, None, true).await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -464,12 +521,12 @@ mod tests {
         // a speaker rename changes the stamp too
         sqlx::query("UPDATE transcripts SET speaker = 'Neri'").execute(&p).await.unwrap();
         assert_eq!(sync_text(&p).await.unwrap(), 1);
-        assert_eq!(search_classic(&p, "Neri", 10, None).await.unwrap().len(), 1);
+        assert_eq!(search_classic(&p, "Neri", 10, None, true).await.unwrap().len(), 1);
 
         // deleted meeting: chunks and index rows go (FTS included)
         sqlx::query("DELETE FROM meetings").execute(&p).await.unwrap();
         sync_text(&p).await.unwrap();
-        assert!(search_classic(&p, "ciao", 10, None).await.unwrap().is_empty());
+        assert!(search_classic(&p, "ciao", 10, None, true).await.unwrap().is_empty());
         let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM search_fts").fetch_one(&p).await.unwrap();
         assert_eq!(left, 0);
     }
@@ -494,7 +551,7 @@ mod tests {
         assert_eq!(smart.iter().map(|h| h.start_ms.unwrap()).collect::<Vec<_>>(), [1000, 10_000]); // 0.0 is under the floor
         assert!(smart[0].score > smart[1].score);
 
-        let classic = search_classic(&p, "performance", 10, None).await.unwrap();
+        let classic = search_classic(&p, "performance", 10, None, true).await.unwrap();
         assert_eq!(classic.len(), 1);
         let hybrid = fuse(vec![classic, smart], 10);
         // The chunk found by both lists beats the one found by one list only.

@@ -111,6 +111,11 @@ pub fn with_embedder<T>(model_dir: &Path, f: impl FnOnce(&mut Embedder) -> Resul
     f(embedder)
 }
 
+/// Whether the model is in memory and free: a caller that cannot wait (search while typing) asks first.
+pub fn is_loaded() -> bool {
+    RESIDENT.try_lock().is_ok_and(|slot| slot.is_some())
+}
+
 /// Frees the model if it has been idle long enough.
 pub fn unload_if_idle() {
     let mut slot = RESIDENT.lock().unwrap();

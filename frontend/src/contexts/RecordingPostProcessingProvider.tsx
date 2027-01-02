@@ -28,32 +28,14 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
   } = useRecordingStop(setIsRecording, setIsRecordingDisabled);
 
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
-
-    const setupListener = async () => {
-      try {
-        // Listen for recording-stop-complete event from Rust
-        unlistenFn = await listen<boolean>('recording-stop-complete', (event) => {
-          console.log('[RecordingPostProcessing] Received recording-stop-complete event:', event.payload);
-
-          // Call the post-processing handler
-          // event.payload is the callApi boolean (true for normal stops)
-          handleRecordingStop(event.payload);
-        });
-
-        console.log('[RecordingPostProcessing] Event listener set up successfully');
-      } catch (error) {
-        console.error('[RecordingPostProcessing] Failed to set up event listener:', error);
-      }
-    };
-
-    setupListener();
+    // event.payload è il booleano callApi (true negli stop normali)
+    const pending = listen<boolean>('recording-stop-complete', (event) => {
+      handleRecordingStop(event.payload);
+    });
+    pending.catch((error) => console.error('[RecordingPostProcessing] Failed to set up event listener:', error));
 
     return () => {
-      if (unlistenFn) {
-        console.log('[RecordingPostProcessing] Cleaning up event listener');
-        unlistenFn();
-      }
+      pending.then((stop) => stop(), () => {});
     };
   }, [handleRecordingStop]);
 

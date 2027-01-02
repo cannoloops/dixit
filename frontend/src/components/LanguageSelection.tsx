@@ -6,6 +6,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { SettingRow } from '@/components/molecules/form-components/setting-row';
 import { languageName } from '@/lib/summary-languages';
 import { t } from '@/i18n/settings';
+import { userError } from '@/lib/userError';
 
 export interface Language {
   code: string;
@@ -170,7 +171,7 @@ export function LanguageSelection({
     } catch (error) {
       console.error('Failed to save language preference:', error);
       toast.error(t('langNotSaved'), {
-        description: error instanceof Error ? error.message : String(error)
+        description: userError(error)
       });
     } finally {
       setSaving(false);

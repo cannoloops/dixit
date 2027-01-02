@@ -22,6 +22,7 @@ import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 export default function Home() {
   // Local page state (not moved to contexts)
@@ -127,7 +128,7 @@ export default function Home() {
         toast.success(t('recoveredTitle'), {
           description: result.audioRecoveryStatus?.status === 'success'
             ? t('recoveredWithAudio')
-            : t('recoveredNoAudio'),
+            : t(result.audioRecoveryStatus?.status === 'failed' ? 'recoveredAudioFailed' : 'recoveredNoAudio'),
           action: result.meetingId ? {
             label: t('openMeeting'),
             onClick: () => {
@@ -154,7 +155,7 @@ export default function Home() {
       }
     } catch (error) {
       toast.error(t('recoverFailed'), {
-        description: error instanceof Error ? error.message : t('unknownError'),
+        description: userError(error),
       });
       throw error;
     }
@@ -215,9 +216,7 @@ export default function Home() {
                   onRecordingStart={handleRecordingStart}
                   onTranscriptReceived={() => { }} // Not actually used by RecordingControls
                   onStopInitiated={() => setIsStopping(true)}
-                  onTranscriptionError={(message) => {
-                    showModal('errorAlert', message);
-                  }}
+                  onStopFailed={() => setIsStopping(false)}
                   isRecordingDisabled={isRecordingDisabled}
                   isParentProcessing={isProcessingStop}
                   selectedDevices={selectedDevices}

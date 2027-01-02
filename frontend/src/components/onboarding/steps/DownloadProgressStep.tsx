@@ -11,6 +11,7 @@ import { getSummaryModelSizeLabel, getSummaryModelSizeMb } from '@/lib/onboardin
 import { locale } from '@/i18n';
 import { t } from '@/i18n/onboarding';
 import type { ParakeetDownloadProgressEvent } from '@/lib/parakeet';
+import { userError } from '@/lib/userError';
 
 const PARAKEET_MODEL = 'parakeet-tdt-0.6b-v3-int8';
 
@@ -94,7 +95,7 @@ export function DownloadProgressStep() {
       setParakeetState((prev) => ({
         ...prev,
         status: 'error',
-        error: error instanceof Error ? error.message : t('retryFailed'),
+        error: userError(error),
       }));
 
       toast.error(t('retryFailed'), {
@@ -142,7 +143,7 @@ export function DownloadProgressStep() {
       setSummaryState((prev) => ({
         ...prev,
         status: 'error',
-        error: error instanceof Error ? error.message : t('retryFailed'),
+        error: userError(error),
       }));
 
       toast.error(t('retryFailedSummary'), {

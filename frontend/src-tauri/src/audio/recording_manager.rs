@@ -340,13 +340,18 @@ impl RecordingManager {
 
     /// Stop streams and force immediate pipeline flush to process all accumulated audio
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
+        const STOP_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
         info!("🚀 Stopping recording streams with IMMEDIATE pipeline flush");
 
         // CRITICAL: Stop device monitor FIRST to prevent continuous WASAPI polling on Windows
         // This fixes the slow shutdown issue where device enumeration runs for 90+ seconds
+        // Each wait has a limit of its own: one that hangs must not keep the microphone open
+        // (the steps below still run) nor hold the save that follows the stop.
         if let Some(ref mut monitor) = self.device_monitor {
             info!("Stopping device monitor first...");
-            monitor.stop_monitoring().await;
+            if tokio::time::timeout(STOP_WAIT_LIMIT, monitor.stop_monitoring()).await.is_err() {
+                warn!("Device monitor not stopped within {:?}, going on", STOP_WAIT_LIMIT);
+            }
         }
 
         // Stop recording state first - this clears device references
@@ -359,8 +364,10 @@ impl RecordingManager {
 
         // CRITICAL: Force pipeline to flush ALL accumulated audio before stopping
         debug!("💨 Forcing pipeline to flush accumulated audio immediately");
-        if let Err(e) = self.pipeline_manager.force_flush_and_stop().await {
-            error!("Error during force flush: {}", e);
+        match tokio::time::timeout(STOP_WAIT_LIMIT, self.pipeline_manager.force_flush_and_stop()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => error!("Error during force flush: {}", e),
+            Err(_) => warn!("Pipeline not flushed within {:?}, going on", STOP_WAIT_LIMIT),
         }
 
         // CRITICAL: Full cleanup to release all Arc references and resources
@@ -389,7 +396,8 @@ impl RecordingManager {
             }
             Err(e) => {
                 error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
+                // The stop goes on (the transcript is on disk), but the caller tells the user.
+                return Err(anyhow::anyhow!(e));
             }
         }
 
@@ -499,6 +507,10 @@ impl RecordingManager {
     }
 
     /// Get active stream count
+    pub fn has_system_stream(&self) -> bool {
+        self.stream_manager.has_system_stream()
+    }
+
     pub fn active_stream_count(&self) -> usize {
         self.stream_manager.active_stream_count()
     }
@@ -521,7 +533,16 @@ impl RecordingManager {
         self.recording_saver.set_meeting_name(name);
     }
 
+    /// What to do the first time the audio cannot be written to disk during the recording.
+    pub fn set_save_error_callback(&mut self, callback: impl Fn() + Send + Sync + 'static) {
+        self.recording_saver.set_save_error_callback(callback);
+    }
+
     /// Add a structured transcript segment to be saved later
+    pub fn transcript_sink(&self) -> super::recording_saver::TranscriptSink {
+        self.recording_saver.transcript_sink()
+    }
+
     pub fn add_transcript_segment(&self, segment: super::recording_saver::TranscriptSegment) {
         self.recording_saver.add_transcript_segment(segment);
     }
@@ -603,6 +624,7 @@ impl RecordingManager {
             monitor.notify_mic_swapped(device.name.clone(), system_name);
         }
         self.state.set_microphone_device(device);
+        self.state.reset_recoverable_errors();
     }
 
     /// Get reference to recording state for external access

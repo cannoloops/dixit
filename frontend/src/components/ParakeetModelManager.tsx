@@ -13,6 +13,7 @@ import {
 } from '../lib/parakeet';
 import { t } from '@/i18n/models';
 import { ModelList, ModelListError, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
+import { userError } from '@/lib/userError';
 
 interface ParakeetModelManagerProps {
   selectedModel?: string;
@@ -72,9 +73,9 @@ export function ParakeetModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Parakeet:', err);
-        setError(err instanceof Error ? err.message : t('loadModelsFailed'));
+        setError(userError(err));
         toast.error(t('loadTranscriptionModelsFailed'), {
-          description: err instanceof Error ? err.message : t('unknownError'),
+          description: userError(err),
           duration: 5000
         });
       } finally {
@@ -263,8 +264,11 @@ export function ParakeetModelManager({
         model: modelName,
         apiKey: null
       });
+      return true;
     } catch (error) {
       console.error('Failed to save model selection:', error);
+      toast.error(t('selectionNotSaved'), { description: String(error) });
+      return false;
     }
   };
 
@@ -285,7 +289,7 @@ export function ParakeetModelManager({
       clearCancellingModel(modelName);
       console.error('Failed to cancel download:', err);
       toast.error(t('cancelFailed'), {
-        description: err instanceof Error ? err.message : t('unknownError'),
+        description: userError(err),
         duration: 4000
       });
     }
@@ -323,7 +327,7 @@ export function ParakeetModelManager({
         return newSet;
       });
 
-      const errorMessage = err instanceof Error ? err.message : t('downloadFailedFallback');
+      const errorMessage = userError(err);
       setModels(prev =>
         prev.map(model =>
           model.name === modelName ? { ...model, status: { Error: errorMessage } } : model
@@ -333,12 +337,10 @@ export function ParakeetModelManager({
   };
 
   const selectModel = async (modelName: string) => {
+    if (autoSave && !(await saveModelSelection(modelName))) return;
+
     if (onModelSelect) {
       onModelSelect(modelName);
-    }
-
-    if (autoSave) {
-      await saveModelSelection(modelName);
     }
 
     const displayInfo = getModelDisplayInfo(modelName);
@@ -371,7 +373,7 @@ export function ParakeetModelManager({
     } catch (err) {
       console.error('Failed to delete model:', err);
       toast.error(t('deleteFailedTitle', { name: displayName }), {
-        description: err instanceof Error ? err.message : t('deleteFailedFallback'),
+        description: userError(err),
         duration: 4000
       });
     }

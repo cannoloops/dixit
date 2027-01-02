@@ -10,7 +10,7 @@ interface InfoProps {
 }
 
 // Same look as the other sidebar controls.
-const railFocus = "transition-colors duration-150 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent";
+const railFocus = "transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2";
 
 const Info = React.forwardRef<HTMLButtonElement, InfoProps>(({ isCollapsed }, ref) => {
   const trigger = (

@@ -25,7 +25,9 @@ import { displayName } from '@/components/LanguageSelection';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
 import Analytics from '@/lib/analytics';
 import { Progress } from '../ui/progress';
+import { stageLabel } from '@/lib/batchStage';
 import { t } from '@/i18n/meeting';
+import { userError } from '@/lib/userError';
 
 interface RetranscribeDialogProps {
   open: boolean;
@@ -225,6 +227,12 @@ export function RetranscribeDialog({
     } catch (err: any) {
       setIsProcessing(false);
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err));
+      // Asked twice: the first request is still going, nothing failed.
+      if (/già in ritrascrizione|already being retranscribed/i.test(errorMsg)) {
+        toast.info(errorMsg);
+        onOpenChange(false);
+        return;
+      }
       setError(errorMsg);
 
       await Analytics.trackError('enhance_transcript_failed', errorMsg);
@@ -240,6 +248,8 @@ export function RetranscribeDialog({
         toast.info(t('rtCancelled'));
       } catch (err) {
         console.error('Failed to cancel retranscription:', err);
+        toast.error(t('rtCancelFailed'));
+        return;
       }
     }
     onOpenChange(false);
@@ -309,7 +319,7 @@ export function RetranscribeDialog({
                   <span className="text-sm font-medium">{t('language')}</span>
                 </div>
                 <Select value={selectedLang} onValueChange={setSelectedLang}>
-                  <SelectTrigger className="w-full">
+                  <SelectTrigger className="w-full" aria-label={t('language')}>
                     <SelectValue placeholder={t('chooseLanguage')} />
                   </SelectTrigger>
                   <SelectContent className="max-h-60">
@@ -340,7 +350,7 @@ export function RetranscribeDialog({
                 <span className="text-sm font-medium">{t('model')}</span>
               </div>
               <Select value={selectedModelKey} onValueChange={setSelectedModelKey} disabled={loadingModels}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger className="w-full" aria-label={t('model')}>
                   <SelectValue placeholder={loadingModels ? t('loadingModels') : t('chooseTranscriptionModel')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -359,7 +369,7 @@ export function RetranscribeDialog({
             <div className="space-y-2">
               <Progress value={Math.min(progress.progress_percentage, 100)} />
               <div className="flex justify-between text-xs text-muted-foreground">
-                <span>{progress.stage}</span>
+                <span>{stageLabel(progress.stage)}</span>
                 <span className="tabular-nums">{Math.round(progress.progress_percentage)}%</span>
               </div>
               <p className="text-sm text-muted-foreground text-center">
@@ -369,7 +379,9 @@ export function RetranscribeDialog({
           )}
 
           {error && (
-            <p role="alert" className="rounded-md border border-error/30 p-3 text-sm text-error">{error}</p>
+            <p role="alert" className="rounded-md border border-error/30 p-3 text-sm text-error">
+              <span className="font-medium">{t('rtFailed')}.</span> {userError(error)}
+            </p>
           )}
         </div>
 

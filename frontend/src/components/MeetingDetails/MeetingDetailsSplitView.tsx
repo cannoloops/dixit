@@ -4,11 +4,15 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import { FileText, ScrollText } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { t } from '@/i18n/meeting';
+import { cn } from '@/lib/utils';
 const STORAGE_KEY = 'meetily.meetingDetails.transcriptPaneRatio';
 // The transcript is the main column; the summary is the panel on the right.
 const DEFAULT_RATIO = 0.65;
 const MIN_RATIO = 0.35;
 const MAX_RATIO = 0.75;
+// Columns side by side need 24rem of transcript and 26rem of summary; below that, tabs. Measured on
+// the view, not the window: the sidebar takes 16rem of it.
+const TWO_COLUMNS_MIN_PX = 800;
 
 const TABS = [
   { value: 'transcript' as const, label: t('transcript'), icon: FileText },
@@ -51,7 +55,8 @@ export function MeetingDetailsSplitView({
 }: MeetingDetailsSplitViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [ratio, setRatio] = useState(DEFAULT_RATIO);
-  const [isDesktop, setIsDesktop] = useState(true);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [wide, setWide] = useState(true);
   const dragging = useRef(false);
   const clampRatio = (value: number) => Math.min(MAX_RATIO, Math.max(MIN_RATIO, value));
 
@@ -60,11 +65,11 @@ export function MeetingDetailsSplitView({
   }, []);
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 768px)');
-    const updateLayout = () => setIsDesktop(mediaQuery.matches);
-    updateLayout();
-    mediaQuery.addEventListener('change', updateLayout);
-    return () => mediaQuery.removeEventListener('change', updateLayout);
+    const root = rootRef.current;
+    if (!root) return;
+    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= TWO_COLUMNS_MIN_PX));
+    observer.observe(root);
+    return () => observer.disconnect();
   }, []);
 
   const onPointerDown = useCallback((event: React.PointerEvent) => {
@@ -102,20 +107,21 @@ export function MeetingDetailsSplitView({
     writeStoredRatio(next);
   }, [ratio]);
 
-  const transcriptPanelProps = isDesktop
+  const transcriptPanelProps = wide
     ? { role: 'region' as const, 'aria-label': t('transcript'), tabIndex: -1 }
     : {};
-  const summaryPanelProps = isDesktop
+  const summaryPanelProps = wide
     ? { role: 'region' as const, 'aria-label': t('summary'), tabIndex: -1 }
     : {};
 
   return (
     <Tabs
+      ref={rootRef}
       value={activeTab}
       onValueChange={(value) => onTabChange(value as MeetingDetailsTab)}
       className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
     >
-      <div className="shrink-0 bg-background px-4 md:hidden">
+      <div className={cn('shrink-0 bg-background px-4', wide && 'hidden')}>
         <TabsList className="w-full justify-start">
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -130,7 +136,7 @@ export function MeetingDetailsSplitView({
       </div>
       <div
         ref={containerRef}
-        className="flex flex-1 min-h-0 min-w-0 flex-col md:flex-row"
+        className={cn('flex flex-1 min-h-0 min-w-0', wide ? 'flex-row' : 'flex-col')}
         style={{ '--transcript-pane-width': `${ratio * 100}%` } as CSSProperties}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -139,7 +145,10 @@ export function MeetingDetailsSplitView({
         <TabsContent
           value="transcript"
           forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:w-[max(var(--transcript-pane-width),min(36rem,75%))] md:flex-none md:data-[state=inactive]:flex"
+          className={cn(
+            'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden',
+            wide && 'w-[clamp(24rem,var(--transcript-pane-width),calc(100%-26rem))] flex-none data-[state=inactive]:flex'
+          )}
           {...transcriptPanelProps}
         >
           {transcript}
@@ -153,7 +162,10 @@ export function MeetingDetailsSplitView({
           aria-valuetext={t('resizeValue', { n: Math.round(ratio * 100) })}
           aria-label={t('resizePanels')}
           tabIndex={0}
-          className="group relative z-10 -mx-1 hidden w-2 shrink-0 cursor-col-resize items-stretch justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring md:flex"
+          className={cn(
+            'group relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize items-stretch justify-center focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+            wide ? 'flex' : 'hidden'
+          )}
           onPointerDown={onPointerDown}
           onKeyDown={onSeparatorKeyDown}
         >
@@ -162,7 +174,10 @@ export function MeetingDetailsSplitView({
         <TabsContent
           value="summary"
           forceMount
-          className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden md:data-[state=inactive]:flex"
+          className={cn(
+            'mt-0 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden',
+            wide && 'data-[state=inactive]:flex'
+          )}
           {...summaryPanelProps}
         >
           {summary}

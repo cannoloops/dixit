@@ -383,6 +383,12 @@ pub async fn api_get_summary<R: Runtime>(
             } else {
                 None
             };
+            // Summaries saved before the tables were repaired at generation are repaired when read.
+            if let Some(repaired) = data.as_ref().and_then(crate::summary::processor::saved_markdown_for_reading) {
+                if let Some(data) = data.as_mut() {
+                    data["markdown"] = serde_json::Value::String(repaired);
+                }
+            }
             if status == "completed" && !data.as_ref().is_some_and(summary_is_renderable) {
                 status = "error".to_string();
                 error = Some(

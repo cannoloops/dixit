@@ -39,7 +39,6 @@ interface SummaryPanelProps {
   summaryStatus: 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
   transcripts: Transcript[];
   modelConfig: ModelConfig;
-  setModelConfig: (config: ModelConfig | ((prev: ModelConfig) => ModelConfig)) => void;
   onSaveModelConfig: (config?: ModelConfig) => Promise<void>;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;
   onSummaryChange: (summary: Summary) => void;
@@ -70,7 +69,6 @@ export function SummaryPanel({
   summaryStatus,
   transcripts,
   modelConfig,
-  setModelConfig,
   onSaveModelConfig,
   onSaveSummary,
   onSummaryChange,
@@ -243,13 +241,13 @@ export function SummaryPanel({
 
   return (
     <div className="@container flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden bg-card">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
-        <h2 className="text-sm font-semibold">{t('summary')}</h2>
-        <div className="ml-auto flex min-w-0 items-center gap-2">
+      {/* Wraps rather than pushing Save and Copy off the panel. */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <h2 className="shrink-0 text-sm font-semibold">{t('summary')}</h2>
+        <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
           {transcripts.length > 0 && typeSlot}
           <SummaryGeneratorButtonGroup
             modelConfig={modelConfig}
-            setModelConfig={setModelConfig}
             onSaveModelConfig={onSaveModelConfig}
             availableTemplates={availableTemplates}
             selectedTemplate={selectedTemplate}
@@ -291,7 +289,7 @@ export function SummaryPanel({
               {summaryError} {t('summaryErrorFix')}
             </p>
           )}
-          <div className="w-full px-4 py-4">
+          <div className="w-full px-2 py-4">
             <BlockNoteSummaryView
               ref={summaryRef}
               summaryData={aiSummary}

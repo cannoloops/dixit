@@ -17,7 +17,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { formatClock } from '@/components/RecordingStatusBar';
 import { MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
@@ -62,6 +64,7 @@ export function TranscriptRecovery({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   // Reset selection when dialog opens
   useEffect(() => {
@@ -104,18 +107,15 @@ export function TranscriptRecovery({
       onClose();
     } catch (error) {
       console.error('Recovery failed:', error);
-      alert(t('recoverRetry'));
+      toast.error(t('recoverRetry'));
     } finally {
       setIsRecovering(false);
     }
   };
 
   const handleDelete = async () => {
+    setConfirmingDelete(false);
     if (!selectedMeetingId) return;
-
-    if (!confirm(t('deleteConfirm'))) {
-      return;
-    }
 
     setIsDeleting(true);
     try {
@@ -124,7 +124,7 @@ export function TranscriptRecovery({
       setPreviewTranscripts([]);
     } catch (error) {
       console.error('Delete failed:', error);
-      alert(t('deleteRetry'));
+      toast.error(t('deleteRetry'));
     } finally {
       setIsDeleting(false);
     }
@@ -225,7 +225,7 @@ export function TranscriptRecovery({
           <Button variant="outline" onClick={onClose} disabled={busy}>
             {tApp('cancel')}
           </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={!selectedMeetingId || busy}>
+          <Button variant="destructive" onClick={() => setConfirmingDelete(true)} disabled={!selectedMeetingId || busy}>
             {isDeleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
             {isDeleting ? t('deleting') : t('delete')}
           </Button>
@@ -234,6 +234,12 @@ export function TranscriptRecovery({
             {isRecovering ? t('recovering') : t('recover')}
           </Button>
         </DialogFooter>
+        <ConfirmationModal
+          isOpen={confirmingDelete}
+          text={t('deleteConfirm')}
+          onCancel={() => setConfirmingDelete(false)}
+          onConfirm={handleDelete}
+        />
       </DialogContent>
     </Dialog>
   );

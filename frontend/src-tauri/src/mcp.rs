@@ -99,27 +99,39 @@ async fn serve(listener: TcpListener, source: PoolSource) {
     }
 }
 
+/// How long a client may take to send its request (headers, then body). A connection that opens
+/// and sends nothing would otherwise hold its task and socket for as long as Dixit runs.
+const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+
+async fn in_time<T>(read: impl std::future::Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+    tokio::time::timeout(READ_TIMEOUT, read).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+}
+
 /// One request per connection (`Connection: close`).
 async fn handle(stream: TcpStream, source: &PoolSource) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream).take(MAX_REQUEST);
-    let mut line = String::new();
-    reader.read_line(&mut line).await?;
-    let mut parts = line.split_whitespace();
-    let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
-    let (mut len, mut has_origin) = (0usize, false);
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 || line.trim().is_empty() {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            match key.trim().to_ascii_lowercase().as_str() {
-                "content-length" => len = value.trim().parse().unwrap_or(0),
-                "origin" => has_origin = true,
-                _ => {}
+    let (method, path, len, has_origin) = in_time(async {
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        let mut parts = line.split_whitespace();
+        let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
+        let (mut len, mut has_origin) = (0usize, false);
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).await? == 0 || line.trim().is_empty() {
+                break;
+            }
+            if let Some((key, value)) = line.split_once(':') {
+                match key.trim().to_ascii_lowercase().as_str() {
+                    "content-length" => len = value.trim().parse().unwrap_or(0),
+                    "origin" => has_origin = true,
+                    _ => {}
+                }
             }
         }
-    }
+        Ok((method, path, len, has_origin))
+    })
+    .await?;
 
     // Browsers always send Origin on these requests, local agents don't: refusing it keeps web
     // pages (DNS rebinding included) from reading the transcript.
@@ -133,7 +145,7 @@ async fn handle(stream: TcpStream, source: &PoolSource) -> std::io::Result<()> {
         ("413 Payload Too Large", String::new())
     } else {
         let mut body = vec![0; len];
-        reader.read_exact(&mut body).await?;
+        in_time(reader.read_exact(&mut body)).await?;
         match respond(&body, source).await {
             Some(reply) => ("200 OK", reply.to_string()),
             None => ("202 Accepted", String::new()),
@@ -155,6 +167,10 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
     let Ok(req) = serde_json::from_slice::<Value>(body) else {
         return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "Parse error"}}));
     };
+    if req.is_array() {
+        // Batches left the protocol in 2025-06-18; answered with nothing, the client waited for good.
+        return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "Batch requests are not supported: send one request per POST"}}));
+    }
     let id = req.get("id")?.clone();
     let result = match req["method"].as_str().unwrap_or("") {
         "initialize" => Ok(json!({
@@ -168,7 +184,8 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
                 "name": "live_transcript",
                 "description": "What was said in the last N minutes of the call Dixit is recording right now, \
                     one line per turn: [mm:ss] Speaker: text (mm:ss from recording start). Speaker names are \
-                    available on Teams calls with live captions; otherwise lines have no speaker. Fast live \
+                    available live only on Teams calls with captions; on other calls (Google Meet included) lines have \
+                    no speaker here, and the names arrive with the saved meeting (get_meeting). Fast live \
                     transcript: expect recognition errors.",
                 "inputSchema": {"type": "object", "properties": {
                     "minutes": {"type": "number", "description": "How many minutes back (default 5)"}
@@ -197,8 +214,14 @@ async fn respond(body: &[u8], source: &PoolSource) -> Option<Value> {
             Ok(json!({ "tools": tools }))
         }
         "tools/call" if req["params"]["name"] == "live_transcript" => {
-            let minutes = req["params"]["arguments"]["minutes"].as_f64().unwrap_or(5.0).clamp(0.5, 240.0);
-            Ok(json!({"content": [{"type": "text", "text": live_transcript(minutes).await}]}))
+            let minutes = match &req["params"]["arguments"]["minutes"] {
+                Value::Null => Ok(5.0),
+                v => v.as_f64().ok_or_else(|| format!("`minutes` must be a number, got {v}")),
+            };
+            match minutes {
+                Ok(minutes) => Ok(json!({"content": [{"type": "text", "text": live_transcript(minutes.clamp(0.5, 240.0)).await}]})),
+                Err(text) => Ok(json!({"content": [{"type": "text", "text": text}], "isError": true})),
+            }
         }
         "tools/call" if req["params"]["name"] == "transcribe_file" => Ok(match start_transcription(&req["params"]["arguments"]).await {
             Ok(text) => json!({"content": [{"type": "text", "text": text}]}),
@@ -237,18 +260,21 @@ async fn live_transcript(minutes: f64) -> String {
     if !rc::is_recording().await {
         return "No call in progress: Dixit is not recording.".to_string();
     }
-    let now = rc::get_recording_state().await["recording_duration"].as_f64().unwrap_or(f64::MAX);
+    // Turn times do not run during a pause, so "now" is the time recorded, not the time since the
+    // start: after a 10-minute pause the last 5 minutes came out empty.
+    let state = rc::get_recording_state().await;
+    let now = state["active_duration"].as_f64().or_else(|| state["recording_duration"].as_f64()).unwrap_or(f64::MAX);
     let captions = crate::teams::live_captions();
-    if !captions.is_empty() {
-        return render(&captions, now, minutes);
-    }
     let segments: Vec<Turn> = rc::get_transcript_history()
         .await
         .unwrap_or_default()
         .into_iter()
         .map(|s| Turn { name: String::new(), text: s.text, start: s.audio_start_time, end: s.audio_end_time })
         .collect();
-    format!("(No speaker names: Teams live captions are not available for this call.)\n{}", render(&segments, now, minutes))
+    if captions_are_live(&captions, &segments) {
+        return render(&captions, now, minutes);
+    }
+    format!("(No speaker names during the call: they are live only on Teams calls with captions. The saved meeting has them when Dixit could tell the speakers.)\n{}", render(&segments, now, minutes))
 }
 
 async fn start_transcription(args: &Value) -> Result<String, String> {
@@ -282,6 +308,7 @@ async fn start_transcription(args: &Value) -> Result<String, String> {
 /// attribution: an imported file has one mixed track, not one per side of the call).
 async fn transcribe<R: Runtime>(app: AppHandle<R>, path: String, title: String, language: Option<String>) {
     let started = chrono::Utc::now();
+    let running = Running(&JOB);
     let finish = |fields: Value| {
         if let Some(job) = JOB.lock().unwrap().as_mut() {
             for (key, value) in fields.as_object().unwrap() {
@@ -294,12 +321,28 @@ async fn transcribe<R: Runtime>(app: AppHandle<R>, path: String, title: String, 
         Err(e) => return finish(json!({"state": "failed", "error": e.to_string()})),
     };
     finish(json!({"state": "done", "meeting_id": imported.meeting_id, "duration_seconds": imported.duration_seconds.round(), "segments": imported.segments_count}));
+    drop(running); // the summary below may still be running when the next file starts: that job is not this one's to fail
     let pool = app.state::<crate::state::AppState>().db_manager.pool().clone();
     if let Ok(Some(folder)) = crate::database::repositories::transcript::TranscriptsRepository::folder_for_meeting(&pool, &imported.meeting_id).await {
         let folder = std::path::PathBuf::from(folder);
         let _pending = crate::summary::auto::Pending::start(&folder);
         let _in_use = crate::meeting_folder::InUse::start(&folder);
         crate::summary::auto::after_final_transcript(&app, &folder, started).await;
+    }
+}
+
+/// Held while a `transcribe_file` job imports its file: if the import ends without a result (a
+/// panic), the job is marked failed. Left "running", it refused every later file until Dixit restarted.
+struct Running(&'static Mutex<Option<Value>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            if job["state"] == "running" {
+                job["state"] = json!("failed");
+                job["error"] = json!("The transcription stopped unexpectedly; try again");
+            }
+        }
     }
 }
 
@@ -319,6 +362,17 @@ fn transcription_status() -> String {
 fn clock(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+/// Captions that stopped (turned off in Teams, window closed) while Dixit's own transcription
+/// goes on are a thing of the past: the reply comes from the transcription again.
+/// ponytail: all or nothing; splice captions up to their last turn and the transcription after it
+/// if the names of the earlier part turn out to matter.
+const CAPTIONS_STALE_SECS: f64 = 90.0;
+
+fn captions_are_live(captions: &[Turn], segments: &[Turn]) -> bool {
+    let last = |turns: &[Turn]| turns.iter().map(|t| t.end).fold(f64::MIN, f64::max);
+    !captions.is_empty() && last(captions) + CAPTIONS_STALE_SECS >= last(segments)
 }
 
 /// Turns that end within the last `minutes` before `now` (seconds from recording start).
@@ -347,6 +401,15 @@ mod tests {
     }
 
     #[test]
+    fn stale_captions_give_way_to_the_transcription() {
+        let captions = [turn("Rossi Mario", "con i sottotitoli", 10.0, 600.0)];
+        assert!(captions_are_live(&captions, &[])); // nothing else to show
+        assert!(captions_are_live(&captions, &[turn("", "in pari", 640.0, 650.0)]));
+        assert!(!captions_are_live(&captions, &[turn("", "sottotitoli spenti da un pezzo", 900.0, 910.0)]));
+        assert!(!captions_are_live(&[], &[turn("", "solo trascrizione", 1.0, 2.0)]));
+    }
+
+    #[test]
     fn render_keeps_only_the_window() {
         let turns = [
             turn("Rossi Mario", "vecchio", 10.0, 20.0),
@@ -358,6 +421,22 @@ mod tests {
         assert_eq!(render(&turns, 10_000.0, 5.0), "Nothing transcribed in the last 5 minutes.");
     }
 
+    #[tokio::test]
+    async fn a_job_that_dies_is_marked_failed() {
+        let job: &'static Mutex<Option<Value>> = Box::leak(Box::new(Mutex::new(Some(json!({"state": "running"})))));
+        let died = tokio::spawn(async move {
+            let _running = Running(job);
+            panic!("import blew up");
+        });
+        assert!(died.await.is_err());
+        assert_eq!(job.lock().unwrap().as_ref().unwrap()["state"], "failed");
+
+        // a job that finished keeps its result
+        *job.lock().unwrap() = Some(json!({"state": "done"}));
+        drop(Running(job));
+        assert_eq!(job.lock().unwrap().as_ref().unwrap()["state"], "done");
+    }
+
     async fn post(addr: std::net::SocketAddr, extra: &str, body: &str) -> String {
         let mut s = TcpStream::connect(addr).await.unwrap();
         let req = format!("POST /mcp HTTP/1.1\r\nHost: x\r\n{extra}Content-Length: {}\r\n\r\n{body}", body.len());
@@ -365,6 +444,21 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn a_client_that_sends_nothing_is_dropped() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(serve(listener, Arc::new(|| None)));
+        for sent in ["", "POST /mcp HTTP/1.1\r\nContent-Length: 50\r\n\r\n{\"half\":"] {
+            let mut s = TcpStream::connect(addr).await.unwrap();
+            s.write_all(sent.as_bytes()).await.unwrap();
+            let mut out = String::new();
+            // the server closes the connection instead of waiting forever
+            let closed = tokio::time::timeout(std::time::Duration::from_secs(3), s.read_to_string(&mut out)).await;
+            assert!(closed.is_ok(), "still open after {sent:?}");
+        }
     }
 
     #[tokio::test]
@@ -386,12 +480,18 @@ mod tests {
         let call = post(addr, "", r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"live_transcript","arguments":{}}}"#).await;
         assert!(call.contains("No call in progress"), "{call}");
 
+        let minutes = post(addr, "", r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"live_transcript","arguments":{"minutes":"dieci"}}}"#).await;
+        assert!(minutes.contains(r#""isError":true"#) && minutes.contains("`minutes` must be a number"), "{minutes}");
+
         let relative = post(addr, "", r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"transcribe_file","arguments":{"path":"call.mp4"}}}"#).await;
         assert!(relative.contains(r#""isError":true"#) && relative.contains("must be absolute"), "{relative}");
         let missing = post(addr, "", r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"transcribe_file","arguments":{"path":"/nope/call.mp4"}}}"#).await;
         assert!(missing.contains(r#""isError":true"#) && missing.contains("does not exist"), "{missing}");
         let status = post(addr, "", r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"transcription_status","arguments":{}}}"#).await;
         assert!(status.contains("No file transcribed"), "{status}");
+
+        let batch = post(addr, "", r#"[{"jsonrpc":"2.0","id":9,"method":"ping"}]"#).await;
+        assert!(batch.starts_with("HTTP/1.1 200") && batch.contains("-32600") && batch.contains("Batch requests are not supported"), "{batch}");
 
         let web = post(addr, "Origin: http://evil.example\r\n", r#"{"jsonrpc":"2.0","id":4,"method":"tools/list"}"#).await;
         assert!(web.starts_with("HTTP/1.1 403"), "{web}");

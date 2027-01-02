@@ -37,6 +37,30 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+pub const APP_QUIT_ID: &str = "app_quit";
+
+/// The default app menu with Dixit's own Quit. The predefined one is `terminate:`, which goes
+/// straight to `RunEvent::Exit` and skips the save of a running recording; this one asks for a
+/// normal exit (`APP_QUIT_ID`, handled on the app builder: it must work without the tray too).
+/// ponytail: Dock › Quit, logout and shutdown are still `terminate:`; holding those needs an
+/// `applicationShouldTerminate` delegate.
+pub fn app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    let menu = tauri::menu::Menu::default(app)?;
+    #[cfg(target_os = "macos")]
+    if let Some(app_submenu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
+        // The predefined Quit closes the app submenu.
+        if let Some(quit) = app_submenu.items()?.last().and_then(|item| item.as_predefined_menuitem()) {
+            app_submenu.remove(quit)?;
+        }
+        app_submenu.append(
+            &MenuItemBuilder::with_id(APP_QUIT_ID, tr("Esci da Dixit", "Quit Dixit"))
+                .accelerator("CmdOrCtrl+Q")
+                .build(app)?,
+        )?;
+    }
+    Ok(menu)
+}
+
 fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
     match item_id {
         "toggle_recording" => toggle_recording_handler(app),
@@ -45,9 +69,15 @@ fn handle_menu_event<R: Runtime>(app: &AppHandle<R>, item_id: &str) {
         "stop_recording" => stop_recording_handler(app),
         "cancel_recording" => crate::autopilot::cancel_in_background(app),
         "teams_transcription" => {
-            tauri::async_runtime::spawn(async {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
                 if let Err(e) = crate::teams::teams_request_native_transcription().await {
                     log::warn!("Tray: Teams transcription not requested: {e}");
+                    crate::autopilot::notify(
+                        &app,
+                        tr("Trascrizione di Teams non richiesta", "Teams transcription not requested"),
+                        tr("Non c'è una call Teams in registrazione.", "No Teams call is being recorded."),
+                    );
                 }
             });
         }
@@ -121,6 +151,15 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
                 let _ = window.eval("sessionStorage.setItem('autoStartRecording', 'true')"); // Set the flag to start recording automatically
                 let _ = window.eval("window.location.assign('/')");
             }
+            // The page starts the recording, or does not (model not ready, permission refused):
+            // the menu must not stay on «Avvio della registrazione…» with nothing to click.
+            for _ in 0..30 {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                if crate::is_recording().await {
+                    break;
+                }
+            }
+            update_tray_menu_async(&app_clone).await;
         }
     });
 }

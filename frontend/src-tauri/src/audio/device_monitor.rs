@@ -59,6 +59,36 @@ impl MonitoredDevice {
         }
     }
 
+    /// One look at the device list: what to tell the recording, if anything.
+    /// Gone for `disconnect_threshold` looks in a row: disconnected, said again every threshold
+    /// while it stays away (that is what retries a failed fallback, whose attempts are bounded
+    /// in `trigger_mic_fallback_to_default`). Back after any absence, however short:
+    /// reconnected, because its stream may not have survived even two seconds without it.
+    fn step(&mut self, found: bool) -> Option<DeviceEvent> {
+        let event = |name: &str, device_type: &DeviceMonitorType, back: bool| {
+            let (device_name, device_type) = (name.to_string(), device_type.clone());
+            if back {
+                DeviceEvent::DeviceReconnected { device_name, device_type }
+            } else {
+                DeviceEvent::DeviceDisconnected { device_name, device_type }
+            }
+        };
+        if found {
+            if self.consecutive_missing == 0 {
+                return None;
+            }
+            info!("✅ Device '{}' reconnected after {} missing checks", self.name, self.consecutive_missing);
+            self.consecutive_missing = 0;
+            return Some(event(&self.name, &self.device_type, true));
+        }
+        self.consecutive_missing += 1;
+        debug!("⚠️ Device '{}' missing for {} checks (threshold: {})", self.name, self.consecutive_missing, self.disconnect_threshold());
+        (self.consecutive_missing % self.disconnect_threshold() == 0).then(|| {
+            warn!("❌ Device '{}' ({:?}) disconnected!", self.name, self.device_type);
+            event(&self.name, &self.device_type, false)
+        })
+    }
+
     /// Get appropriate disconnect threshold based on device type
     fn disconnect_threshold(&self) -> u32 {
         // Bluetooth devices get more grace period (they can briefly disconnect)
@@ -343,42 +373,8 @@ impl AudioDeviceMonitor {
             // Check each monitored device
             for monitored in &mut monitored_devices {
                 let device_found = current_devices.iter().any(|d| d.name == monitored.name);
-
-                if device_found {
-                    // Device is present
-                    if monitored.consecutive_missing > 0 {
-                        // Device has reconnected!
-                        info!("✅ Device '{}' reconnected after {} missing checks",
-                              monitored.name, monitored.consecutive_missing);
-
-                        let _ = event_sender.send(DeviceEvent::DeviceReconnected {
-                            device_name: monitored.name.clone(),
-                            device_type: monitored.device_type.clone(),
-                        });
-
-                        monitored.consecutive_missing = 0;
-                    }
-                } else {
-                    // Device is missing
-                    monitored.consecutive_missing += 1;
-
-                    debug!("⚠️ Device '{}' missing for {} checks (threshold: {})",
-                          monitored.name, monitored.consecutive_missing,
-                          monitored.disconnect_threshold());
-
-                    // Re-fire every `threshold` cycles while the device is still missing. A
-                    // successful hot-swap retargets us via the mailbox (resets the counter); a
-                    // FAILED swap leaves the dead device tracked, so this re-fire is what retries
-                    // it. Total attempts are bounded in trigger_mic_fallback_to_default. (P1 #2)
-                    if monitored.consecutive_missing % monitored.disconnect_threshold() == 0 {
-                        warn!("❌ Device '{}' ({:?}) disconnected!",
-                              monitored.name, monitored.device_type);
-
-                        let _ = event_sender.send(DeviceEvent::DeviceDisconnected {
-                            device_name: monitored.name.clone(),
-                            device_type: monitored.device_type.clone(),
-                        });
-                    }
+                if let Some(event) = monitored.step(device_found) {
+                    let _ = event_sender.send(event);
                 }
             }
 
@@ -430,6 +426,23 @@ mod tests {
         );
         assert!(!builtin.is_bluetooth);
         assert_eq!(builtin.disconnect_threshold(), 2);
+    }
+
+    #[test]
+    fn a_device_gone_for_a_moment_is_reported_back() {
+        let kind = |e: Option<DeviceEvent>| match e {
+            Some(DeviceEvent::DeviceDisconnected { .. }) => "gone",
+            Some(DeviceEvent::DeviceReconnected { .. }) => "back",
+            Some(_) => "other",
+            None => "",
+        };
+        let mut airpods = MonitoredDevice::new("AirPods Pro".to_string(), DeviceMonitorType::Microphone);
+        // Away for two looks, under the threshold of three: never "gone", but "back" is said.
+        let seen: Vec<&str> = [true, false, false, true, true].into_iter().map(|found| kind(airpods.step(found))).collect();
+        assert_eq!(seen, ["", "", "", "back", ""]);
+        // Away for good: "gone" at the threshold and again at every threshold, then "back".
+        let seen: Vec<&str> = [false, false, false, false, false, false, true].into_iter().map(|found| kind(airpods.step(found))).collect();
+        assert_eq!(seen, ["", "", "gone", "", "", "gone", "back"]);
     }
 
     #[tokio::test]

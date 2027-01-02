@@ -13,6 +13,7 @@ import { formatClock } from "./RecordingStatusBar";
 import { SpeakerName } from "@/components/dixit";
 import { TranscriptSegmentData } from "@/types";
 import { cn } from "@/lib/utils";
+import { ConfirmationModal } from "@/components/ConfirmationModel/confirmation-modal";
 import { t } from "@/i18n/recording";
 
 export interface VirtualizedTranscriptViewProps {
@@ -113,7 +114,7 @@ const TranscriptLine = memo(function TranscriptLine({
             className={cn(
                 'grid items-baseline justify-center gap-x-3 text-sm',
                 hasSpeakers
-                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)]'
+                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)] @max-[32rem]:grid-cols-[minmax(0,5.5rem)_3.5rem_minmax(0,68ch)]'
                     : 'grid-cols-[3.5rem_minmax(0,68ch)]',
                 isCurrentStart ? 'pb-1 pt-5' : isTurnStart && hasSpeakers ? 'pb-1 pt-4' : 'py-1'
             )}
@@ -124,7 +125,8 @@ const TranscriptLine = memo(function TranscriptLine({
                         <SpeakerName
                             name={segment.speaker}
                             roster={roster}
-                            className={cn('max-w-full', isCurrent && 'text-sm leading-7')}
+                            // In the narrow column a long name takes two lines instead of being cut.
+                            className={cn('max-w-full wrap-break-word @max-[32rem]:whitespace-normal', isCurrent && 'text-sm leading-7')}
                         />
                     )}
                 </div>
@@ -163,6 +165,9 @@ const TranscriptLine = memo(function TranscriptLine({
     );
 });
 
+// Edits still open, by note id: while recording, the growing list unmounts the rows that scroll away.
+const openNoteDrafts = new Map<string, string>();
+
 /** A note of the user at its instant: petrol rule on the left, "Nota" label, edit and delete on hover. */
 const NoteLine = memo(function NoteLine({
     segment,
@@ -175,11 +180,16 @@ const NoteLine = memo(function NoteLine({
     onEdit?: (id: string, text: string) => void;
     onDelete?: (id: string) => void;
 }) {
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState(segment.text);
+    const [editing, setEditing] = useState(() => openNoteDrafts.has(segment.id));
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
+    const [draft, setDraft] = useState(() => openNoteDrafts.get(segment.id) ?? segment.text);
+    const stop = () => {
+        openNoteDrafts.delete(segment.id);
+        setEditing(false);
+    };
     const commit = () => {
         const text = draft.trim();
-        setEditing(false);
+        stop();
         if (text && text !== segment.text) onEdit?.(segment.id, text);
     };
 
@@ -189,7 +199,7 @@ const NoteLine = memo(function NoteLine({
             className={cn(
                 'group grid items-baseline justify-center gap-x-3 py-2 text-sm',
                 hasSpeakers
-                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)]'
+                    ? 'grid-cols-[minmax(0,8rem)_3.5rem_minmax(0,68ch)] @max-[32rem]:grid-cols-[minmax(0,5.5rem)_3.5rem_minmax(0,68ch)]'
                     : 'grid-cols-[3.5rem_minmax(0,68ch)]'
             )}
         >
@@ -201,15 +211,15 @@ const NoteLine = memo(function NoteLine({
                         <Input
                             autoFocus
                             value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
+                            onChange={(e) => { setDraft(e.target.value); openNoteDrafts.set(segment.id, e.target.value); }}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit();
-                                if (e.key === 'Escape') setEditing(false);
+                                if (e.key === 'Escape') stop();
                             }}
                             aria-label={t('noteEdit')}
                         />
-                        <Button size="sm" variant="ghost" onClick={commit} aria-label={t('noteEdit')}><Check /></Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEditing(false)} aria-label="Esc"><X /></Button>
+                        <Button size="sm" variant="ghost" onClick={commit} aria-label={t('noteSave')}><Check /></Button>
+                        <Button size="sm" variant="ghost" onClick={stop} aria-label={t('noteCancel')}><X /></Button>
                     </>
                 ) : (
                     <>
@@ -225,7 +235,7 @@ const NoteLine = memo(function NoteLine({
                                         variant="ghost"
                                         title={t('noteEdit')}
                                         aria-label={t('noteEdit')}
-                                        onClick={() => { setDraft(segment.text); setEditing(true); }}
+                                        onClick={() => { setDraft(segment.text); openNoteDrafts.set(segment.id, segment.text); setEditing(true); }}
                                     >
                                         <Pencil />
                                     </Button>
@@ -236,7 +246,7 @@ const NoteLine = memo(function NoteLine({
                                         variant="ghost"
                                         title={t('noteDelete')}
                                         aria-label={t('noteDelete')}
-                                        onClick={() => onDelete(segment.id)}
+                                        onClick={() => setConfirmingDelete(true)}
                                     >
                                         <Trash2 />
                                     </Button>
@@ -246,6 +256,13 @@ const NoteLine = memo(function NoteLine({
                     </>
                 )}
             </div>
+            <ConfirmationModal
+                isOpen={confirmingDelete}
+                title={t('noteDeleteTitle')}
+                text={t('noteDeleteConfirm')}
+                onCancel={() => setConfirmingDelete(false)}
+                onConfirm={() => { setConfirmingDelete(false); onDelete?.(segment.id); }}
+            />
         </div>
     );
 });
@@ -402,7 +419,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     };
 
     const partialLine = partial && (
-        <div className="opacity-50">
+        <div className="italic text-muted-foreground [&_p]:text-muted-foreground">
             <TranscriptLine
                 segment={{ id: 'partial', timestamp: partial.start, text: partial.text }}
                 visibleText={partial.text}
@@ -431,7 +448,7 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     );
 
     return (
-        <div ref={scrollRef} className="flex h-full flex-col overflow-y-auto px-4 py-2">
+        <div ref={scrollRef} tabIndex={0} role="region" aria-label={t('transcriptRegion')} className="flex h-full flex-col overflow-y-auto px-4 py-2">
             {segments.length === 0 && !partial ? (
                 <p className="mx-auto w-full max-w-[60ch] pt-10 text-sm text-muted-foreground">
                     {isRecording ? (isPaused ? t('pausedEmpty') : t('listeningEmpty')) : t('noTranscript')}

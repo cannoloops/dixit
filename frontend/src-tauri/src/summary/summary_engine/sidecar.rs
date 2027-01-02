@@ -52,6 +52,9 @@ pub struct SidecarManager {
 
     /// Idle timeout in seconds (configurable via env var)
     idle_timeout_secs: u64,
+
+    /// Stops the check loops of the running process
+    loops_stop: Arc<std::sync::Mutex<tokio_util::sync::CancellationToken>>,
 }
 
 /// RAII guard for tracking active requests
@@ -76,7 +79,10 @@ impl Drop for RequestGuard {
 impl SidecarManager {
     /// Create a new sidecar manager
     pub fn new(_app_data_dir: PathBuf) -> Result<Self> {
-        let helper_binary_path = Self::resolve_helper_binary()?;
+        Ok(Self::with_helper(Self::resolve_helper_binary()?))
+    }
+
+    pub(super) fn with_helper(helper_binary_path: PathBuf) -> Self {
 
         // Get idle timeout from env var or use default
         let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")
@@ -90,7 +96,7 @@ impl SidecarManager {
         );
         log::info!("Helper binary path: {}", helper_binary_path.display());
 
-        Ok(Self {
+        Self {
             child_process: Arc::new(Mutex::new(None)),
             stdin_writer: Arc::new(Mutex::new(None)),
             stdout_reader: Arc::new(Mutex::new(None)),
@@ -101,7 +107,25 @@ impl SidecarManager {
             helper_binary_path,
             current_model_path: Arc::new(RwLock::new(None)),
             idle_timeout_secs,
-        })
+            loops_stop: Default::default(),
+        }
+    }
+
+    /// Another handle on the same sidecar, for the background loops.
+    fn handle(&self) -> Self {
+        Self {
+            child_process: self.child_process.clone(),
+            stdin_writer: self.stdin_writer.clone(),
+            stdout_reader: self.stdout_reader.clone(),
+            last_activity: self.last_activity.clone(),
+            is_healthy: self.is_healthy.clone(),
+            should_shutdown: self.should_shutdown.clone(),
+            active_request_count: self.active_request_count.clone(),
+            helper_binary_path: self.helper_binary_path.clone(),
+            current_model_path: self.current_model_path.clone(),
+            idle_timeout_secs: self.idle_timeout_secs,
+            loops_stop: self.loops_stop.clone(),
+        }
     }
 
     /// Resolve the path to llama-helper binary
@@ -350,14 +374,26 @@ impl SidecarManager {
         log::info!("Sidecar spawned successfully");
 
         // Start background tasks
-        self.start_health_check_loop();
-        self.start_idle_check_loop();
+        let stop = tokio_util::sync::CancellationToken::new();
+        *self.loops_stop.lock().unwrap() = stop.clone();
+        self.start_health_check_loop(stop.clone());
+        self.start_idle_check_loop(stop);
 
         Ok(())
     }
 
     /// Send a request to the sidecar and wait for response
     pub async fn send_request(&self, request_json: String, timeout: Duration) -> Result<String> {
+        let result = self.exchange(request_json, timeout).await;
+        if result.is_err() {
+            // The helper crashed or the pipe is out of step: the next request must start a new one,
+            // not wait for the 30 s health check to notice.
+            self.is_healthy.store(false, Ordering::SeqCst);
+        }
+        result
+    }
+
+    async fn exchange(&self, request_json: String, timeout: Duration) -> Result<String> {
         // Track active request
         let _guard = RequestGuard::new(self.active_request_count.clone());
 
@@ -484,6 +520,9 @@ impl SidecarManager {
     pub async fn shutdown(&self) -> Result<()> {
         // Set shutdown flag
         self.should_shutdown.store(true, Ordering::SeqCst);
+        // The check loops of this process end now: waiting for their next tick, a restart within
+        // the minute left them running beside the new ones, one more pair per restart.
+        self.loops_stop.lock().unwrap().cancel();
 
         // Send shutdown command
         if self.is_healthy() {
@@ -562,26 +601,18 @@ impl SidecarManager {
     }
 
     /// Start health check loop (runs in background)
-    fn start_health_check_loop(&self) {
-        let manager = Self {
-            child_process: self.child_process.clone(),
-            stdin_writer: self.stdin_writer.clone(),
-            stdout_reader: self.stdout_reader.clone(),
-            last_activity: self.last_activity.clone(),
-            is_healthy: self.is_healthy.clone(),
-            should_shutdown: self.should_shutdown.clone(),
-            active_request_count: self.active_request_count.clone(),
-            helper_binary_path: self.helper_binary_path.clone(),
-            current_model_path: self.current_model_path.clone(),
-            idle_timeout_secs: self.idle_timeout_secs,
-        };
+    fn start_health_check_loop(&self, stop: tokio_util::sync::CancellationToken) {
+        let manager = self.handle();
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(30));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             loop {
-                interval.tick().await;
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = stop.cancelled() => break,
+                }
 
                 if manager.should_shutdown.load(Ordering::SeqCst) {
                     log::debug!("Health check loop: shutdown flag set, exiting");
@@ -610,26 +641,18 @@ impl SidecarManager {
     }
 
     /// Start idle check loop (runs in background)
-    fn start_idle_check_loop(&self) {
-        let manager = Self {
-            child_process: self.child_process.clone(),
-            stdin_writer: self.stdin_writer.clone(),
-            stdout_reader: self.stdout_reader.clone(),
-            last_activity: self.last_activity.clone(),
-            is_healthy: self.is_healthy.clone(),
-            should_shutdown: self.should_shutdown.clone(),
-            active_request_count: self.active_request_count.clone(),
-            helper_binary_path: self.helper_binary_path.clone(),
-            current_model_path: self.current_model_path.clone(),
-            idle_timeout_secs: self.idle_timeout_secs,
-        };
+    fn start_idle_check_loop(&self, stop: tokio_util::sync::CancellationToken) {
+        let manager = self.handle();
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(60));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
             loop {
-                interval.tick().await;
+                tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = stop.cancelled() => break,
+                }
 
                 if manager.should_shutdown.load(Ordering::SeqCst) {
                     log::debug!("Idle check loop: shutdown flag set, exiting");
@@ -666,13 +689,50 @@ impl SidecarManager {
     }
 }
 
-impl Drop for SidecarManager {
-    fn drop(&mut self) {
-        // Set shutdown flag
-        self.should_shutdown.store(true, Ordering::SeqCst);
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
-        // Note: Actual cleanup happens in shutdown() method
-        // We can't do async work in Drop, so this is best-effort
-        log::debug!("SidecarManager dropped");
+    /// A helper that dies on its first request (as llama-helper does on a prompt over the context)
+    /// used to stay "healthy" until the next ping: up to 30 s of summaries failing at once.
+    #[tokio::test]
+    async fn a_helper_that_dies_is_replaced_at_the_next_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper.sh");
+        // The first run dies without answering, the following ones answer.
+        std::fs::write(&helper, format!("#!/bin/sh\nread line\nif [ -e {0} ]; then echo pong; else touch {0}; fi\n", dir.path().join("died").display())).unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sidecar = SidecarManager::with_helper(helper);
+        let model = PathBuf::from("model.gguf");
+
+        sidecar.ensure_running(model.clone()).await.unwrap();
+        assert!(sidecar.send_request("{}".into(), Duration::from_secs(10)).await.is_err());
+        assert!(!sidecar.is_healthy());
+
+        sidecar.ensure_running(model).await.unwrap();
+        assert_eq!(sidecar.send_request("{}".into(), Duration::from_secs(10)).await.unwrap(), "pong");
+        sidecar.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restarts_do_not_pile_up_check_loops() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper.sh");
+        std::fs::write(&helper, "#!/bin/sh\nwhile read line; do case \"$line\" in *shutdown*) exit 0;; esac; done\n").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sidecar = SidecarManager::with_helper(helper);
+        // Each loop holds a handle: 1 for the manager, 2 for the loops of the running process.
+        let handles = || Arc::strong_count(&sidecar.is_healthy);
+        for _ in 0..3 {
+            sidecar.ensure_running(PathBuf::from("model.gguf")).await.unwrap();
+            sidecar.shutdown().await.unwrap(); // as a cancelled generation does
+        }
+        sidecar.ensure_running(PathBuf::from("model.gguf")).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(handles(), 3);
+        sidecar.shutdown().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(handles(), 1);
     }
 }

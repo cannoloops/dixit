@@ -31,3 +31,10 @@ export function withNotes(
   }
   return out.concat(segments.slice(i));
 }
+
+/** Where to jump: a line by id, or the n-th transcript line (a search hit), notes not counted. */
+export type JumpTo = { nonce: number } & ({ id: string; offset?: never } | { offset: number; id?: never });
+
+export function jumpTargetId(segments: TranscriptSegmentData[], to: JumpTo): string | undefined {
+  return to.id ?? segments.filter((s) => !s.note)[to.offset!]?.id;
+}

@@ -87,17 +87,17 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
 
   // Initialize IndexedDB and listen for recording-started/stopped events
   useEffect(() => {
-    let unlistenRecordingStarted: (() => void) | undefined;
-    let unlistenRecordingStopped: (() => void) | undefined;
-    let unlistenRecordingCancelled: (() => void) | undefined;
+    let cancelled = false;
+    const pending: Promise<() => void>[] = [];
 
     const setupRecordingListeners = async () => {
       try {
         // Initialize IndexedDB
         await indexedDBService.init();
+        if (cancelled) return;
 
         // Listen for recording-started event
-        unlistenRecordingStarted = await recordingService.onRecordingStarted(async () => {
+        pending.push(recordingService.onRecordingStarted(async () => {
           try {
             // Trascrivi: recordings may start from the backend (autopilot) without the home page's
             // clearTranscripts(); never carry the previous meeting's lines into the new one.
@@ -115,7 +115,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
             const meetingName = await recordingService.getRecordingMeetingName();
 
             // Use a better fallback that matches the backend's naming pattern
-            const effectiveTitle = meetingName || `Meeting ${new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-')}`;
+            const effectiveTitle = meetingName || t('defaultTitle');
 
             // Initialize meeting metadata in IndexedDB
             await indexedDBService.saveMeetingMetadata({
@@ -149,10 +149,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           } catch (error) {
             console.error('Failed to initialize meeting in IndexedDB:', error);
           }
-        });
+        }));
 
         // Trascrivi: a cancelled recording leaves nothing behind, not even a recovery entry
-        unlistenRecordingCancelled = await listen('recording-cancelled', async () => {
+        pending.push(listen('recording-cancelled', async () => {
           const meetingId = currentMeetingId || sessionStorage.getItem('indexeddb_current_meeting_id');
           try {
             if (meetingId) await indexedDBService.deleteMeeting(meetingId);
@@ -161,10 +161,10 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           }
           sessionStorage.removeItem('indexeddb_current_meeting_id');
           window.location.assign('/');
-        });
+        }));
 
         // Listen for recording-stopped event
-        unlistenRecordingStopped = await recordingService.onRecordingStopped(async (payload) => {
+        pending.push(recordingService.onRecordingStopped(async (payload) => {
           try {
             if (currentMeetingId) {
               // Update folder path in IndexedDB
@@ -178,7 +178,8 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           } catch (error) {
             console.error('Failed to update meeting metadata on stop:', error);
           }
-        });
+        }));
+        await Promise.all(pending);
       } catch (error) {
         console.error('Failed to setup recording listeners:', error);
       }
@@ -187,21 +188,14 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     setupRecordingListeners();
 
     return () => {
-      if (unlistenRecordingStarted) {
-        unlistenRecordingStarted();
-        console.log('🧹 Recording started listener cleaned up');
-      }
-      if (unlistenRecordingStopped) {
-        unlistenRecordingStopped();
-        console.log('🧹 Recording stopped listener cleaned up');
-      }
-      unlistenRecordingCancelled?.();
+      cancelled = true;
+      pending.forEach((p) => p.then((stop) => stop(), () => {}));
     };
   }, [currentMeetingId]);
 
   // Main transcript buffering logic with sequence_id ordering
   useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
+    let pending: Promise<() => void> | undefined;
     let transcriptCounter = 0;
     let transcriptBuffer = new Map<number, Transcript>();
     let lastProcessedSequence = 0;
@@ -307,7 +301,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
     const setupListener = async () => {
       try {
         console.log('🔥 Setting up MAIN transcript listener during component initialization...');
-        unlistenFn = await transcriptService.onTranscriptUpdate((update) => {
+        pending = transcriptService.onTranscriptUpdate((update) => {
           const now = Date.now();
           console.log('🎯 MAIN LISTENER: Received transcript update:', {
             sequence_id: update.sequence_id,
@@ -357,10 +351,11 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
           // Process buffer with minimal delay for immediate UI updates (serial workers = sequential order)
           processingTimer = setTimeout(processBufferedTranscripts, 10);
         });
+        await pending;
         console.log('✅ MAIN transcript listener setup complete');
       } catch (error) {
         console.error('❌ Failed to setup MAIN transcript listener:', error);
-        alert(t('listenerFailed'));
+        toast.error(t('listenerFailed'));
       }
     };
 
@@ -373,10 +368,7 @@ export function TranscriptProvider({ children }: { children: ReactNode }) {
         clearTimeout(processingTimer);
         console.log('🧹 CLEANUP: Cleared processing timer');
       }
-      if (unlistenFn) {
-        unlistenFn();
-        console.log('🧹 CLEANUP: MAIN transcript listener cleaned up');
-      }
+      pending?.then((stop) => stop(), () => {});
     };
   }, [currentMeetingId]); // Add currentMeetingId dependency
 

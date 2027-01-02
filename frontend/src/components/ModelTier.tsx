@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
@@ -15,7 +16,7 @@ import { t } from '@/i18n/settings';
 
 type Tier = 'base' | 'medium' | 'high';
 interface TierInfo { tier: Tier; whisperModel: string; whisperBytes: number; downloadBytes: number }
-interface TiersState { recommended: Tier; current: Tier | null; tiers: TierInfo[] }
+interface TiersState { recommended: Tier; current: Tier | null; tiers: TierInfo[]; downloading: boolean }
 
 // ponytail: per-Mac flag in localStorage, like the news; if it gets wiped the prompt shows once more.
 const PROMPTED_KEY = 'dixit-model-tier-prompted';
@@ -28,13 +29,20 @@ const DESC = { base: 'tierBaseDesc', medium: 'tierMediumDesc', high: 'tierHighDe
 const RANK: Record<Tier, number> = { base: 0, medium: 1, high: 2 };
 
 /** Tiers from the backend, plus the switch with its download progress. */
-function useTiers() {
+function useTiers(onFailure?: (error: string) => void) {
   const [state, setState] = useState<TiersState | null>(null);
   const [busy, setBusy] = useState<Tier | null>(null);
   const [progress, setProgress] = useState<{ downloadedBytes: number; totalBytes: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  const reload = useCallback(() => invoke<TiersState>('model_tiers').then(setState).catch(console.error), []);
+  const reload = useCallback(() => {
+    setLoadFailed(false);
+    return invoke<TiersState>('model_tiers').then(setState).catch((e) => {
+      console.error(e);
+      setLoadFailed(true);
+    });
+  }, []);
 
   useEffect(() => {
     reload();
@@ -43,6 +51,13 @@ function useTiers() {
       unlisten.then((fn) => fn());
     };
   }, [reload]);
+
+  // A download started before this view was opened has no event for its end: ask until it is over.
+  useEffect(() => {
+    if (!state?.downloading || busy) return;
+    const id = setTimeout(reload, 2000);
+    return () => clearTimeout(id);
+  }, [state, busy, reload]);
 
   const switchTo = async (tier: Tier) => {
     setBusy(tier);
@@ -53,14 +68,16 @@ function useTiers() {
       await reload();
       return true;
     } catch (e) {
-      setError(String(e));
+      const message = String(e).includes('already in progress') ? t('tierAlreadyDownloading') : String(e);
+      setError(message);
+      onFailure?.(message);
       return false;
     } finally {
       setBusy(null);
     }
   };
 
-  return { state, busy, progress, error, switchTo };
+  return { state, busy, progress, error, loadFailed, reload, switchTo };
 }
 
 function SwitchProgress({ progress }: { progress: { downloadedBytes: number; totalBytes: number } | null }) {
@@ -78,8 +95,28 @@ function SwitchProgress({ progress }: { progress: { downloadedBytes: number; tot
 
 /** Settings › Trascrizione: Base, Medium, High, with the one recommended for this Mac. */
 export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: string) => void }) {
-  const { state, busy, progress, error, switchTo } = useTiers();
+  const { state, busy, progress, error, loadFailed, reload, switchTo } = useTiers();
+  const wasDownloading = useRef(false);
+  useEffect(() => {
+    if (!state) return;
+    if (wasDownloading.current && !state.downloading) {
+      const info = state.tiers.find((i) => i.tier === state.current);
+      if (info) onChange?.(info.whisperModel);
+    }
+    wasDownloading.current = state.downloading;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
+
+  if (loadFailed && !state) {
+    return (
+      <div className="flex items-center gap-3" role="alert">
+        <p className="text-sm text-error">{t('loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={reload}>{t('retry')}</Button>
+      </div>
+    );
+  }
   if (!state) return null;
+  const running = busy !== null || state.downloading;
 
   return (
     <div className="space-y-3">
@@ -103,7 +140,7 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
               {current ? (
                 <span className="text-xs font-medium">{t('tierInUse')}</span>
               ) : (
-                <Button size="sm" variant="outline" disabled={busy !== null} onClick={async () => (await switchTo(info.tier)) && onChange?.(info.whisperModel)}>
+                <Button size="sm" variant="outline" disabled={running} onClick={async () => (await switchTo(info.tier)) && onChange?.(info.whisperModel)}>
                   {busy === info.tier && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
                   {t('tierUse')}
                 </Button>
@@ -113,7 +150,7 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
         })}
       </SettingsSection>
       {state.current === null && <p className="text-xs text-muted-foreground">{t('tierCustom')}</p>}
-      {busy && <SwitchProgress progress={progress} />}
+      {running && <SwitchProgress progress={progress} />}
       {error && <p className="text-sm text-error" role="alert">{t('tierError')} <span className="text-xs text-muted-foreground">{error}</span></p>}
     </div>
   );
@@ -121,8 +158,13 @@ export function ModelTierSettings({ onChange }: { onChange?: (whisperModel: stri
 
 /** Once per Mac, at startup: the tier in use does not match the one recommended for this Mac. */
 export function ModelTierPrompt() {
-  const { state, busy, progress, error, switchTo } = useTiers();
   const [open, setOpen] = useState(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  // A download sent to the background still has to say that it failed.
+  const { state, busy, progress, error, switchTo } = useTiers((e) => {
+    if (!openRef.current) toast.error(t('tierError'), { description: e });
+  });
 
   useEffect(() => {
     if (!state || state.current === null || state.current === state.recommended) return;
@@ -148,11 +190,13 @@ export function ModelTierPrompt() {
     setOpen(false);
   };
   const accept = async () => {
-    if (await switchTo(state.recommended)) close();
+    if (!(await switchTo(state.recommended))) return;
+    if (!openRef.current) toast.success(t('tierSwitched', { tier: t(NAME[state.recommended]) }));
+    close();
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !busy && close()}>
+    <Dialog open={open} onOpenChange={(o) => !o && (busy ? setOpen(false) : close())}>
       {/* Only the buttons (and the X) decide: a stray click or Esc must not count as "keep". */}
       <DialogContent
         className="gap-5 sm:max-w-lg"
@@ -170,8 +214,8 @@ export function ModelTierPrompt() {
         {busy && <SwitchProgress progress={progress} />}
         {error && <p className="text-sm text-error" role="alert">{t('tierError')} <span className="text-xs text-muted-foreground">{error}</span></p>}
         <DialogFooter>
-          <Button variant="ghost" disabled={busy !== null} onClick={close}>
-            {t('tierKeep', { tier: t(NAME[state.current]) })}
+          <Button variant="ghost" onClick={busy ? () => setOpen(false) : close}>
+            {busy ? t('tierBackground') : t('tierKeep', { tier: t(NAME[state.current]) })}
           </Button>
           <Button disabled={busy !== null} onClick={accept}>
             {t('tierSwitchTo', { tier: t(NAME[state.recommended]) })}

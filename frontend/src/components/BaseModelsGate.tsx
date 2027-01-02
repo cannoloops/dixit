@@ -8,7 +8,9 @@ import { Download, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { locale } from '@/i18n';
+import { parseNoRoom } from '@/lib/modelsError';
 import { t } from '@/i18n/onboarding';
+import { toast } from 'sonner';
 
 const gb = (bytes: number) =>
   `${(bytes / 1e9).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
@@ -16,8 +18,10 @@ const gb = (bytes: number) =>
 const mbps = (bytesPerSec: number) =>
   `${(bytesPerSec / 1e6).toLocaleString(locale, { maximumFractionDigits: bytesPerSec < 1e7 ? 1 : 0 })} MB/s`;
 
-/** Translated cause of a failed download: the Rust error stays as a grey detail. */
+/** Translated cause of a failed download. */
 function errorMessage(raw: string, missing: number): string {
+  const room = parseNoRoom(raw);
+  if (room) return t('modelsErrorRoom', { free: gb(room.toFree), size: gb(room.toDownload), available: gb(room.available) });
   if (/no space left|os error 28|disk full/i.test(raw)) return t('modelsErrorDisk', { size: gb(missing) });
   if (/error sending request|connect|dns|timed out|network|unreachable|offline|reset/i.test(raw)) return t('modelsErrorNetwork');
   return t('modelsErrorGeneric');
@@ -68,9 +72,19 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
         invoke<number>('base_models_missing_bytes').then(setMissing).catch(() => {});
       }
     });
-    invoke<number>('base_models_missing_bytes')
-      .then(setMissing)
-      .catch(() => setMissing(0)); // never lock the app out on an unexpected failure
+    invoke<{ missingBytes: number; partialBytes: number; downloading: boolean }>('base_models_state')
+      .then(({ missingBytes, partialBytes, downloading }) => {
+        setMissing(missingBytes);
+        // A download started before resumes on its own; one still running just shows.
+        if (downloading) setStarted(true);
+        else if (missingBytes > 0 && partialBytes > 0) void download();
+      })
+      .catch((e) => {
+        // Never lock the app out on an unexpected failure, but say that models may be missing.
+        console.error('Failed to check the models:', e);
+        toast.error(t('modelsCheckFailed'), { description: String(e) });
+        setMissing(0);
+      });
     return () => {
       unlisten.then((fn) => fn());
     };
@@ -125,7 +139,7 @@ export function BaseModelsGate({ children }: { children: React.ReactNode }) {
             {error ? (
               <div className="space-y-2" role="alert">
                 <p className="text-sm text-error">{errorMessage(error, missing)}</p>
-                <p className="wrap-break-word text-xs text-muted-foreground">{error}</p>
+                {!parseNoRoom(error) && <p className="wrap-break-word text-xs text-muted-foreground">{error}</p>}
                 <div className="flex items-center gap-2">
                   <Button variant="outline" size="sm" onClick={download}>
                     <RefreshCw className="h-4 w-4" />

@@ -6,6 +6,11 @@ pub struct TemplateSection {
     /// Section title (e.g., "Summary", "Action Items")
     pub title: String,
 
+    /// Dixit: the title in Italian. With it an Italian summary gets this heading instead of the
+    /// model's translation ("Topics Discussed" came out in four spellings, two of them wrong).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_it: Option<String>,
+
     /// Instruction for the LLM on what to extract/include
     pub instruction: String,
 
@@ -15,6 +20,11 @@ pub struct TemplateSection {
     /// Optional markdown formatting hint for list items (e.g., table structure)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_format: Option<String>,
+
+    /// The table's header row in Italian (`| **Chi** | **Cosa** |`): Italian summaries get these
+    /// column names instead of the ones the model translated, different every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_format_it: Option<String>,
 
     /// Alternative formatting hint
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -90,7 +100,7 @@ impl Template {
     /// Generates section-specific instructions for the LLM
     pub fn to_section_instructions(&self) -> String {
         let mut instructions = String::from(
-            "- **For the main title (`# [AI-Generated Title]`):** Analyze the entire transcript and create a concise, descriptive title for the meeting.\n"
+            "- **For the main title (`# <Add Title here>`):** Analyze the entire transcript and create a concise, descriptive title for the meeting.\n"
         );
 
         for section in &self.sections {
@@ -129,6 +139,8 @@ mod tests {
             sections: vec![
                 TemplateSection {
                     title: "Summary".to_string(),
+                    title_it: None,
+                    item_format_it: None,
                     instruction: "Provide a summary".to_string(),
                     format: "paragraph".to_string(),
                     item_format: None,
@@ -163,6 +175,8 @@ mod tests {
             sections: vec![
                 TemplateSection {
                     title: "Test".to_string(),
+                    title_it: None,
+                    item_format_it: None,
                     instruction: "Test".to_string(),
                     format: "invalid".to_string(),
                     item_format: None,

@@ -21,9 +21,12 @@ const openPane = (pane: string) =>
 export function PermissionsSettings() {
   const [status, setStatus] = useState<Status | null>(null);
   const [pending, setPending] = useState<keyof Status | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const refresh = useCallback(() => {
-    invoke<Status>('permissions_status').then(setStatus).catch(console.error);
+    invoke<Status>('permissions_status')
+      .then((s) => { setStatus(s); setFailed(false); })
+      .catch((e) => { console.error(e); setFailed(true); });
   }, []);
 
   // ponytail: poll while the section is open (window "focus" doesn't fire in the Tauri webview
@@ -56,6 +59,7 @@ export function PermissionsSettings() {
 
   return (
     <SettingsSection title={t('permissionsSection')} description={t('permissionsDesc')}>
+      {failed && <p className="text-sm text-error" role="alert">{t('loadFailed')}</p>}
       <PermissionRow
         icon={<Mic />}
         title={tPerm('micName')}

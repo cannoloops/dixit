@@ -12,6 +12,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { SettingsSection, SettingRow } from '@/components/molecules/form-components/setting-row';
 import { t } from '@/i18n/settings';
 import { formatBytes } from '@/lib/utils';
+import { userError } from '@/lib/userError';
 
 export interface RecordingPreferences {
   save_folder: string;
@@ -35,6 +36,8 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     preferred_system_device: null
   });
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [space, setSpace] = useState<{ total_bytes: number; audio_bytes: number; meetings: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [showRecordingNotification, setShowRecordingNotification] = useState(true);
@@ -44,24 +47,27 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   // Load recording preferences on component mount
   useEffect(() => {
     const loadPreferences = async () => {
+      setLoading(true);
+      setLoadFailed(false);
       try {
         const prefs = await invoke<RecordingPreferences>('get_recording_preferences');
         setPreferences(prefs);
       } catch (error) {
+        // No form with made-up defaults: saving it would overwrite the real preferences.
         console.error('Failed to load recording preferences:', error);
-        // If loading fails, get default folder path
-        try {
-          const defaultPath = await invoke<string>('get_default_recordings_folder_path');
-          setPreferences(prev => ({ ...prev, save_folder: defaultPath }));
-        } catch (defaultError) {
-          console.error('Failed to get default folder path:', defaultError);
-        }
+        setLoadFailed(true);
       } finally {
         setLoading(false);
       }
     };
 
     loadPreferences();
+  }, [attempt]);
+
+  // The folder the core really records into: `save_folder` in the preferences is not used there.
+  const [recordingsFolder, setRecordingsFolder] = useState('');
+  useEffect(() => {
+    invoke<string>('get_default_recordings_folder_path').then(setRecordingsFolder).catch(console.error);
   }, []);
 
   // Disk space of the recordings (walks the folder: computed once per visit)
@@ -87,7 +93,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const handleAutoSaveToggle = async (enabled: boolean) => {
     const newPreferences = { ...preferences, auto_save: enabled };
     setPreferences(newPreferences);
-    await savePreferences(newPreferences);
+    await savePreferences(newPreferences, false);
 
     // Track auto-save setting change
     await Analytics.track('auto_save_recording_toggled', {
@@ -106,8 +112,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     // Without this, the picker only writes to disk (loaded into context once at
     // app mount), so a newly-chosen mic isn't honored until the next launch —
     // start keeps sending the stale launch-time device.
-    setSelectedDevices(devices);
-    await savePreferences(newPreferences);
+    if (await savePreferences(newPreferences)) setSelectedDevices(devices);
 
     // Track default device preference changes
     // Note: Individual device selection analytics are tracked in DeviceSelection component
@@ -126,6 +131,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       toast.success(t('prefSaved'));
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
+      setPreferences(preferences);
       toast.error(t('prefNotSaved'));
     }
   };
@@ -135,6 +141,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       await invoke('open_recordings_folder');
     } catch (error) {
       console.error('Failed to open recordings folder:', error);
+      toast.error(t('openFolderFailed'), { description: String(error) });
     }
   };
 
@@ -151,15 +158,21 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       });
     } catch (error) {
       console.error('Failed to save notification preference:', error);
+      setShowRecordingNotification(!enabled);
       toast.error(t('prefNotSaved'));
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences) => {
+  const savePreferences = async (prefs: RecordingPreferences, devicesChanged = true) => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
       onSave?.(prefs);
+
+      if (!devicesChanged) {
+        toast.success(t('prefSaved'));
+        return true;
+      }
 
       // Show success toast with device details
       const micDevice = prefs.preferred_mic_device || t('defaultValue');
@@ -167,11 +180,14 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       toast.success(t('devicesSaved'), {
         description: t('devicesSavedDesc', { mic: micDevice, system: systemDevice })
       });
+      return true;
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
+      setPreferences(preferences);
       toast.error(t('devicesNotSaved'), {
-        description: error instanceof Error ? error.message : String(error)
+        description: userError(error)
       });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -182,6 +198,15 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       <div className="animate-pulse">
         <div className="mb-4 h-4 w-1/4 rounded-sm bg-muted"></div>
         <div className="mb-4 h-8 rounded-sm bg-muted"></div>
+      </div>
+    );
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="flex items-center gap-3" role="alert">
+        <p className="text-sm text-error">{t('loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>{t('retry')}</Button>
       </div>
     );
   }
@@ -203,7 +228,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           <>
             <SettingRow
               label={t('saveLocation')}
-              description={<span className="break-all">{preferences.save_folder || t('defaultFolder')}</span>}
+              description={<span className="break-all">{recordingsFolder || t('defaultFolder')}</span>}
             >
               <Button variant="outline" size="sm" onClick={handleOpenFolder}>
                 <FolderOpen />

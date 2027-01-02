@@ -56,7 +56,7 @@ pub fn native_offset(folder: &Path) -> Option<f64> {
 fn write_json(path: &Path, value: &impl serde::Serialize) {
     match serde_json::to_string_pretty(value) {
         Ok(s) => {
-            if let Err(e) = std::fs::write(path, s) {
+            if let Err(e) = crate::speakers::write_atomic(path, s) {
                 log::warn!("Could not write {}: {e}", path.display());
             }
         }
@@ -103,10 +103,11 @@ impl NativeState {
         owned
     }
 
+    /// The caption thread of `session` is over. The owner stays: on a manual stop this runs a
+    /// second before the autopilot asks to stop the transcription, which then found nothing to
+    /// stop and left it running, visible to everyone. Session ids are never reused, so an owner
+    /// left behind by a call that ended on its own matches no later session.
     pub fn session_ended(&mut self, session: u64) {
-        if self.owner == Some(session) {
-            self.owner = None;
-        }
         if self.requested == Some(session) {
             self.requested = None;
         }
@@ -118,7 +119,7 @@ impl NativeState {
 pub async fn teams_request_native_transcription() -> Result<(), String> {
     let session = crate::autopilot::current_session()
         .filter(|s| s.platform == crate::autopilot::tracker::Platform::Teams)
-        .ok_or("Nessuna call Teams in registrazione")?;
+        .ok_or(crate::i18n::tr("Nessuna call Teams in registrazione", "No Teams call is being recorded"))?;
     log::info!("Teams native transcription requested by the user");
     NATIVE.lock().unwrap().request(session.id);
     Ok(())
@@ -222,8 +223,12 @@ pub(crate) fn collect_captions(
     let mut last_write = Instant::now();
     while alive() {
         std::thread::sleep(Duration::from_secs(1));
+        // Paused: nothing is recorded, and what is said would all land on the pause's instant.
+        if crate::audio::recording_commands::is_paused_now() {
+            continue;
+        }
         let visible = read();
-        LIVE.lock().unwrap().ingest(rec_start.elapsed().as_secs_f64(), &visible);
+        LIVE.lock().unwrap().ingest(crate::audio::recording_commands::position_since(rec_start), &visible);
         if last_write.elapsed() > Duration::from_secs(10) {
             write_json(&folder.join(CAPTIONS_FILE), &LIVE.lock().unwrap().turns());
             last_write = Instant::now();
@@ -284,7 +289,7 @@ fn start_native_transcription<R: Runtime>(
     NATIVE.lock().unwrap().started_by(session);
     match ax::start_native_transcription(pid) {
         Ok(ax::NativeStart::Started) => {
-            let offset = rec_start.elapsed().as_secs_f64();
+            let offset = crate::audio::recording_commands::position_since(rec_start);
             write_json(&folder.join(SESSION_FILE), &serde_json::json!({ "native_transcription_offset": offset }));
             use crate::i18n::tr;
             crate::autopilot::notify(
@@ -391,6 +396,15 @@ mod tests {
         n.started_by(2);
         n.session_ended(1); // late cleanup of an old session must not clear the new owner
         assert!(n.take_if_owned(2));
+    }
+
+    #[test]
+    fn a_manual_stop_still_stops_the_transcription_it_started() {
+        let mut n = NativeState::default();
+        n.started_by(1);
+        n.session_ended(1); // the caption thread sees the recording stop first
+        assert!(n.take_if_owned(1), "the autopilot, a second later, still has it to stop");
+        assert!(!n.take_if_owned(1));
     }
 
     #[test]

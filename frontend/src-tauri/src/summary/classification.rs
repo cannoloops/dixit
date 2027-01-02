@@ -61,12 +61,14 @@ pub struct Classification {
     pub reason: String,
 }
 
+// "mix" is the exception: with a looser definition the model gave it to 9 calls out of 10 that a
+// careful reader called analysis, status or neither (measured on 10 real calls, Gemma 4 E4B).
 const SYSTEM_PROMPT: &str = r#"You classify work meetings of an Italian software consultancy from their transcript.
-Types:
-- "sal": status update (Stato Avanzamento Lavori). The call reviews progress of activities or project phases: what is done, in progress or blocked, deadlines, estimates, planning, next steps.
-- "analisi": analysis session. The call explores a domain or a problem: how processes work, requirements, business rules, solution design, technical walkthroughs or knowledge transfer.
-- "mix": a substantial part is a status update AND another substantial part is analysis of requirements or solutions.
-- "altro": anything else (informal chat, tests, sales pitch, interviews) or too little content to tell.
+First decide what most of the call is about, then pick one type:
+- "sal": status update (Stato Avanzamento Lavori). Most of the call reviews progress of activities or project phases: what is done, in progress or blocked, deadlines, estimates, planning, next steps.
+- "analisi": analysis session. Most of the call explores a domain or a problem: how processes work, requirements, business rules, solution design, technical walkthroughs or knowledge transfer.
+- "mix": use it rarely, only when the call has two large parts, each at least about a third of it: one a status update, the other an analysis. A status update that goes into some technical detail is still "sal". An analysis that opens with a quick update or ends with planning and next steps is still "analisi". When unsure between "mix" and one of the two, pick that one.
+- "altro": anything else (informal chat, people and workload matters, sales or commercial talk, interviews, tests) or too little content to tell.
 Reply with ONLY a JSON object, no Markdown: {"tipo": "sal|analisi|mix|altro", "motivazione": "one short sentence, in the transcript's language, citing what in the call justifies the type"}"#;
 
 /// Reads the model's answer; anything unreadable or unknown falls back to `altro`.

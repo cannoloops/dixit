@@ -21,7 +21,7 @@ Prima di tutto scrivi il changelog breve in testa a `docs/release-notes.md`, sop
 - una riga per novità, scritta per i colleghi (cosa cambia per loro, non come)
 ```
 
-Senza quella riga lo script si ferma. Si lancia da `develop`, senza altre modifiche non committate oltre al changelog.
+Senza quella riga lo script si ferma. Si lancia da `develop`, senza altre modifiche non committate oltre al changelog. Prima di compilare controlla anche che `gh` sia autenticato e che la release `v<versione>` non esista già; se `APPLE_SIGNING_IDENTITY` manca avvisa che la firma sarà ad hoc.
 
 Senza account Apple Developer (oggi):
 
@@ -47,7 +47,7 @@ Lo script:
 5. fa il commit `chore: versione 0.2.0` su `develop`, lo mergia in `main` e pusha i due branch;
 6. pubblica la release `v0.2.0` su `cannoloops/dixit` con dmg, `.app.tar.gz`, `.sig` e `latest.json`, con le note di `docs/release-notes.md`. Il tag punta al merge in `main`, cioè al codice compilato.
 
-`scripts/release.sh 0.2.0 --dry-run` fa la stessa build senza notarizzazione, senza commit e senza pubblicare. Serve a verificare il bundle in locale.
+`scripts/release.sh 0.2.0 --dry-run` fa la stessa build senza notarizzazione, senza commit e senza pubblicare. Serve a verificare il bundle in locale. Alla fine rimette la versione di prima nei file (`tauri.conf.json`, `package.json`, `Cargo.toml`, `Cargo.lock`); lo stesso succede se la build fallisce. Un secondo argomento diverso da `--dry-run` è un errore.
 
 ### Note di build su questo Mac
 
@@ -123,6 +123,6 @@ Tre call Teams vere (80 min di riunione, una 1:1 di 14 min, più una ripresa a m
 | Valore | Dove | Ora |
 |---|---|---|
 | Secondi prima dell'avvio / dello stop | Impostazioni → Automazione | 5 / 45 |
-| Soglia stessa voce | `speakers/cluster.rs` `SAME_SPEAKER_THRESHOLD` | 0.6 |
+| Soglia stessa voce | `speakers/cluster.rs` `SAME_SPEAKER_THRESHOLD` | 0.35 |
 | Io/Altri (energia mic vs sistema) | `speakers/naming.rs` `MIC_FLOOR_RMS`, `MIC_OVER_SYSTEM` | 0.005 / 2.0 |
 | Ritardo dei sottotitoli | `teams/captions.rs` `CAPTION_LAG_SECS` | 1.5 s |

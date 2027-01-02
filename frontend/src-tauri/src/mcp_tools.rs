@@ -45,7 +45,7 @@ pub fn definitions() -> Vec<Value> {
                 "include_notes": {"type": "boolean", "description": "Include the user's notes (default true)"},
                 "include_transcript": {"type": "boolean", "description": "Include the transcript (default true); false for metadata, summary and notes only"},
                 "transcript_offset": {"type": "integer", "description": "First transcript line to return (default 0); continue with `next_transcript_offset` from the reply"},
-                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages)"},
+                "transcript_limit": {"type": "integer", "description": "How many transcript lines to return (default: as many as fit in ~18k characters; long meetings come in several pages). Only the first page (offset 0) carries the summary; in markdown later pages are just transcript lines to append"},
                 "format": {"type": "string", "enum": ["json", "markdown"], "description": "Default json"}
             }, "required": ["id"]},
             "annotations": read_only,
@@ -55,7 +55,8 @@ pub fn definitions() -> Vec<Value> {
             "description": "Search what was said in all meetings (transcripts, the user's notes and summaries). \
                 `classic` finds words, \"quoted phrases\" and word starts, ignoring accents; `smart` finds passages by \
                 meaning (\"performance problems\" finds \"the system is slow\"); `hybrid` (default) merges both. Each result \
-                has the meeting, the instant in it (mm:ss from the start) and an excerpt; fetch the rest with get_meeting.",
+                has the meeting, the instant in it (mm:ss from the start) and an excerpt; to read what was said around it call \
+                get_meeting with the result's `transcript_offset` (the transcript line it starts at; null for a summary).",
             "inputSchema": {"type": "object", "properties": {
                 "query": {"type": "string"},
                 "mode": {"type": "string", "enum": ["classic", "smart", "hybrid"], "description": "Default hybrid"},
@@ -102,12 +103,36 @@ fn parse_bound(field: &str, s: &str, end: bool) -> Result<DateTime<Utc>, String>
         .ok_or_else(|| format!("`{field}` is not a valid local time"))
 }
 
-fn arg_bound(args: &Value, field: &str, end: bool) -> Result<Option<DateTime<Utc>>, String> {
-    args[field].as_str().map(|s| parse_bound(field, s, end)).transpose()
+// An argument of the wrong type is an error the agent can read and correct: ignoring it gave a
+// plausible answer to a different question (`limit: "10"` returned the default page).
+fn arg_str<'a>(args: &'a Value, field: &str) -> Result<Option<&'a str>, String> {
+    match &args[field] {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s)),
+        other => Err(format!("`{field}` must be a string, got {other}")),
+    }
 }
 
-fn arg_count(args: &Value, field: &str, default: usize, max: usize) -> usize {
-    args[field].as_u64().map_or(default, |n| (n as usize).clamp(1, max))
+fn arg_int(args: &Value, field: &str) -> Result<Option<usize>, String> {
+    match &args[field] {
+        Value::Null => Ok(None),
+        v => v.as_u64().map(|n| Some(n as usize)).ok_or_else(|| format!("`{field}` must be a whole number, zero or more, got {v}")),
+    }
+}
+
+fn arg_bool(args: &Value, field: &str, default: bool) -> Result<bool, String> {
+    match &args[field] {
+        Value::Null => Ok(default),
+        v => v.as_bool().ok_or_else(|| format!("`{field}` must be true or false, got {v}")),
+    }
+}
+
+fn arg_bound(args: &Value, field: &str, end: bool) -> Result<Option<DateTime<Utc>>, String> {
+    arg_str(args, field)?.map(|s| parse_bound(field, s, end)).transpose()
+}
+
+fn arg_count(args: &Value, field: &str, default: usize, max: usize) -> Result<usize, String> {
+    Ok(arg_int(args, field)?.map_or(default, |n| n.clamp(1, max)))
 }
 
 fn brief_json(b: &Brief) -> Value {
@@ -126,7 +151,12 @@ fn brief_json(b: &Brief) -> Value {
 
 async fn list_meetings(pool: &SqlitePool, args: &Value) -> Result<String, String> {
     let (from, to, since) = (arg_bound(args, "from", false)?, arg_bound(args, "to", true)?, arg_bound(args, "updated_since", false)?);
-    let (limit, offset) = (arg_count(args, "limit", DEFAULT_LIST, MAX_LIST), args["offset"].as_u64().unwrap_or(0) as usize);
+    if let (Some(f), Some(t)) = (from, to) {
+        if f >= t {
+            return Err("`from` must be before `to`".to_string());
+        }
+    }
+    let (limit, offset) = (arg_count(args, "limit", DEFAULT_LIST, MAX_LIST)?, arg_int(args, "offset")?.unwrap_or(0));
     let all: Vec<Brief> = library::briefs(pool)
         .await
         .map_err(db_err)?
@@ -145,18 +175,16 @@ pub fn clock(secs: f64) -> String {
 }
 
 async fn get_meeting(pool: &SqlitePool, args: &Value) -> Result<String, String> {
-    let id = args["id"].as_str().filter(|s| !s.is_empty()).ok_or("`id` is required")?;
-    let include_notes = args["include_notes"].as_bool().unwrap_or(true);
-    let markdown = match args["format"].as_str().unwrap_or("json") {
+    let id = arg_str(args, "id")?.filter(|s| !s.is_empty()).ok_or("`id` is required")?;
+    let include_notes = arg_bool(args, "include_notes", true)?;
+    let (include_transcript, offset, limit) = (arg_bool(args, "include_transcript", true)?, arg_int(args, "transcript_offset")?.unwrap_or(0), arg_int(args, "transcript_limit")?);
+    let markdown = match arg_str(args, "format")?.unwrap_or("json") {
         "json" => false,
         "markdown" => true,
         other => return Err(format!("`format` must be json or markdown, got '{other}'")),
     };
     let m = library::load(pool, id).await.map_err(db_err)?.ok_or_else(|| format!("No meeting with id '{id}'"))?;
-    let page = args["include_transcript"].as_bool().unwrap_or(true).then(|| {
-        let offset = args["transcript_offset"].as_u64().unwrap_or(0) as usize;
-        Page::new(&m.lines, offset, args["transcript_limit"].as_u64().map(|n| (n as usize).max(1)))
-    });
+    let page = include_transcript.then(|| Page::new(&m.lines, offset, limit.map(|n| n.max(1))));
     Ok(if markdown { meeting_markdown(&m, include_notes, crate::i18n::it(), page.as_ref()) } else { meeting_json(&m, include_notes, page.as_ref()).to_string() })
 }
 
@@ -178,8 +206,10 @@ impl Page {
             Some(n) => (from + n).min(total),
             None => {
                 let (mut chars, mut to) = (0, from);
-                while to < total && (to == from || chars < TRANSCRIPT_CHARS) {
-                    chars += lines[to].text.len() + 8;
+                // The whole line as the reply carries it: on short lines the times and the
+                // speaker weigh more than the text, and pages came out at twice the budget.
+                while to < total && (to == from || chars + line_json(&lines[to]).to_string().len() <= TRANSCRIPT_CHARS) {
+                    chars += line_json(&lines[to]).to_string().len() + 1;
                     to += 1;
                 }
                 to
@@ -204,18 +234,22 @@ impl Page {
     }
 }
 
+fn line_json(l: &library::Line) -> Value {
+    json!({"start": (l.start * 100.0).round() / 100.0, "end": (l.end * 100.0).round() / 100.0, "at": clock(l.start), "speaker": l.speaker, "text": l.text})
+}
+
 fn note_json(n: &Note) -> Value {
     json!({"id": n.id, "at": clock(n.offset_ms as f64 / 1000.0), "offset_ms": n.offset_ms, "text": n.text, "created_at": n.created_at})
 }
 
 fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value {
     let mut v = brief_json(&m.brief);
-    v["summary"] = json!(m.summary);
+    // As in markdown, a later page of the transcript does not repeat the summary.
+    if page.is_none_or(|p| p.from == 0) {
+        v["summary"] = json!(m.summary);
+    }
     if let Some(p) = page {
-        v["transcript"] = m.lines[p.from..p.to]
-            .iter()
-            .map(|l| json!({"start": (l.start * 100.0).round() / 100.0, "end": (l.end * 100.0).round() / 100.0, "at": clock(l.start), "speaker": l.speaker, "text": l.text}))
-            .collect();
+        v["transcript"] = m.lines[p.from..p.to].iter().map(line_json).collect();
         v["transcript_offset"] = json!(p.from);
         v["transcript_total"] = json!(p.total);
         v["next_transcript_offset"] = json!(p.next());
@@ -230,6 +264,12 @@ fn meeting_json(m: &Meeting, include_notes: bool, page: Option<&Page>) -> Value 
 fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Page>) -> String {
     let tr = |a: &'static str, b: &'static str| if it { a } else { b };
     let b = &m.brief;
+    // A later page of the transcript is only its lines: pages joined one after the other make
+    // one document, with the header and the summary once.
+    let first_page = page.is_none_or(|p| p.from == 0);
+    if !first_page {
+        return transcript_markdown(m, include_notes, it, page.expect("a later page has a page"), String::new());
+    }
     let mut md = format!("# {}\n\n", b.title.trim());
     md.push_str(&format!("- **{}:** {}\n", tr("Data", "Date"), b.created_at.with_timezone(&Local).format("%Y-%m-%d %H:%M")));
     if b.duration_secs >= 1.0 {
@@ -256,6 +296,12 @@ fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Pa
         return md;
     };
     md.push_str(&format!("\n## {}\n", tr("Trascrizione", "Transcript")));
+    transcript_markdown(m, include_notes, it, page, md)
+}
+
+/// Appends the turns of the page, with the notes at their instant, to `md`.
+fn transcript_markdown(m: &Meeting, include_notes: bool, it: bool, page: &Page, mut md: String) -> String {
+    let tr = |a: &'static str, b: &'static str| if it { a } else { b };
     let notes: Vec<&Note> = if include_notes { m.notes.iter().filter(|n| page.holds(n)).collect() } else { vec![] };
     let mut notes = notes.into_iter().peekable();
     let write_notes_before = |md: &mut String, notes: &mut std::iter::Peekable<std::vec::IntoIter<&Note>>, at: f64| {
@@ -304,9 +350,24 @@ fn meeting_markdown(m: &Meeting, include_notes: bool, it: bool, page: Option<&Pa
     md
 }
 
-fn hit_json(h: &Hit, meetings: &[Brief]) -> Value {
+/// The index of the transcript line a hit starts at, as `get_meeting` counts them (None for a
+/// summary). A note sits between two lines and a page holds the notes from its first line on: for
+/// a note it is the line before.
+pub(crate) async fn transcript_offset(pool: &SqlitePool, h: &Hit) -> Result<Option<i64>, sqlx::Error> {
+    let Some(ms) = h.start_ms else { return Ok(None) };
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND ROUND(COALESCE(audio_start_time, 0) * 1000) < ?")
+        .bind(&h.meeting_id)
+        .bind(ms)
+        .fetch_one(pool)
+        .await?;
+    Ok(Some((before - i64::from(h.kind == "note")).max(0)))
+}
+
+/// `line` is the index of the transcript line the hit starts at (None for a summary).
+fn hit_json(h: &Hit, meetings: &[Brief], line: Option<i64>) -> Value {
     let b = meetings.iter().find(|b| b.id == h.meeting_id);
     json!({
+        "transcript_offset": line,
         "meeting_id": h.meeting_id,
         "meeting_title": b.map(|b| b.title.as_str()),
         "meeting_date": b.map(|b| b.created_at.to_rfc3339()),
@@ -329,22 +390,29 @@ async fn embed_query(q: &str) -> Result<Vec<f32>, String> {
 }
 
 async fn search_transcripts(pool: &SqlitePool, args: &Value) -> Result<String, String> {
-    let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("`query` is required")?;
-    let mode = args["mode"].as_str().unwrap_or("hybrid");
+    let q = arg_str(args, "query")?.map(str::trim).filter(|s| !s.is_empty()).ok_or("`query` is required")?;
+    let mode = arg_str(args, "mode")?.unwrap_or("hybrid");
     if !["classic", "smart", "hybrid"].contains(&mode) {
         return Err(format!("`mode` must be classic, smart or hybrid, got '{mode}'"));
     }
-    let limit = arg_count(args, "limit", DEFAULT_HITS, MAX_HITS);
-    let meeting = args["meeting_id"].as_str().filter(|s| !s.is_empty());
+    let limit = arg_count(args, "limit", DEFAULT_HITS, MAX_HITS)?;
+    let meeting = arg_str(args, "meeting_id")?.filter(|s| !s.is_empty());
+    if let Some(id) = meeting {
+        // Without this an id that does not exist read as "nothing was said about it".
+        let known: Option<i64> = sqlx::query_scalar("SELECT 1 FROM meetings WHERE id = ?").bind(id).fetch_optional(pool).await.map_err(db_err)?;
+        known.ok_or_else(|| format!("No meeting with id '{id}'"))?;
+    }
     let query_vec = if mode == "classic" { Err(String::new()) } else { embed_query(q).await };
     run_search(pool, q, mode, limit, meeting, query_vec).await
 }
 
+/// The search itself, behind the MCP tool and the app's sidebar: the hits, best first, and a
+/// warning when hybrid had to do without the semantic half.
 /// `query_vec` is the embedding of the query, or why there is none (not needed in classic mode).
-async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<String, String> {
+async fn find_hits(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<(Vec<Hit>, Option<String>), String> {
     let mut warning = None;
     let wide = (limit * 3).max(30) as i64; // each list is longer than the final one, so the fusion has material
-    let classic = if mode == "smart" { vec![] } else { search::search_classic(pool, q, wide, meeting).await.map_err(db_err)? };
+    let classic = if mode == "smart" { vec![] } else { search::search_classic(pool, q, wide, meeting, true).await.map_err(db_err)? };
     let smart = match (mode, query_vec) {
         ("classic", _) => vec![],
         (_, Ok(v)) => search::search_smart(pool, &v, wide as usize, meeting).await.map_err(db_err)?,
@@ -359,8 +427,68 @@ async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meetin
         "smart" => smart.into_iter().take(limit).collect(),
         _ => search::fuse(vec![classic, smart], limit),
     };
+    Ok((hits, warning))
+}
+
+/// No cap on the chunks read for the sidebar: a meeting left out would vanish from the list
+/// without a sign («test» is in 2349 chunks of 266 meetings; reading them all takes 16 ms).
+const SIDEBAR_HITS: i64 = 100_000;
+/// With fewer meetings than this the sidebar adds the ones that say it in other words…
+const SIDEBAR_FEW: usize = 5;
+/// …at most this many.
+const SIDEBAR_BY_MEANING: usize = 8;
+
+/// The sidebar's search, on the same path as the `search_transcripts` tool: one hit per meeting,
+/// the best one. It finds words in any order, in notes and summaries too; all the words must be
+/// there (the tool falls back on any of them, the sidebar on the meaning or on nothing).
+/// The sidebar shows the meetings by date, not by score, and searches at every keystroke, so:
+/// - the meetings that hold the words all come back, and the ones found by meaning only fill in
+///   when the words found few (mixed in by date, dozens of loosely related meetings hide the rest);
+/// - it never waits for the embedding model: until it is in memory the answer is the words only,
+///   and the model loads on the side for the next keystrokes.
+/// ponytail: the meaning half reads every vector (about 0.1 s on 19k chunks, release build
+/// estimate); sqlite-vec when it gets slow to type.
+pub async fn sidebar_search(pool: &SqlitePool, q: &str) -> Result<Vec<Hit>, String> {
+    let q = q.trim();
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let by_words = sidebar_hits(pool, q, None).await?;
+    if by_words.len() >= SIDEBAR_FEW {
+        return Ok(by_words);
+    }
+    if !crate::embedding::is_loaded() {
+        if let Some(dir) = search::model_dir() {
+            tokio::task::spawn_blocking(move || crate::embedding::with_embedder(&dir, |_| Ok(())));
+        }
+        return Ok(by_words);
+    }
+    match embed_query(q).await {
+        Ok(v) => sidebar_hits(pool, q, Some(v)).await,
+        Err(_) => Ok(by_words),
+    }
+}
+
+async fn sidebar_hits(pool: &SqlitePool, q: &str, query_vec: Option<Vec<f32>>) -> Result<Vec<Hit>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut hits = search::search_classic(pool, q, SIDEBAR_HITS, None, false).await.map_err(db_err)?;
+    hits.retain(|h| seen.insert(h.meeting_id.clone()));
+    if let Some(v) = query_vec.filter(|_| hits.len() < SIDEBAR_FEW) {
+        let (by_meaning, _) = find_hits(pool, q, "smart", SIDEBAR_BY_MEANING * 3, None, Ok(v)).await?;
+        hits.extend(by_meaning.into_iter().filter(|h| seen.insert(h.meeting_id.clone())).take(SIDEBAR_BY_MEANING));
+    }
+    Ok(hits)
+}
+
+async fn run_search(pool: &SqlitePool, q: &str, mode: &str, limit: usize, meeting: Option<&str>, query_vec: Result<Vec<f32>, String>) -> Result<String, String> {
+    let (hits, warning) = find_hits(pool, q, mode, limit, meeting, query_vec).await?;
     let meetings = library::briefs(pool).await.map_err(db_err)?;
-    Ok(json!({"mode": mode, "warning": warning, "results": hits.iter().map(|h| hit_json(h, &meetings)).collect::<Vec<_>>()}).to_string())
+    let mut results = Vec::with_capacity(hits.len());
+    for h in &hits {
+        let line = transcript_offset(pool, h).await.map_err(db_err)?;
+        results.push(hit_json(h, &meetings, line));
+    }
+    Ok(json!({"mode": mode, "warning": warning, "results": results}).to_string())
 }
 
 #[cfg(test)]
@@ -375,6 +503,25 @@ mod tests {
         let day = parse_bound("from", "2026-10-23", false).unwrap();
         assert_eq!(naive - day, Duration::minutes(570));
         assert!(parse_bound("from", "ieri", false).is_err());
+    }
+
+    #[tokio::test]
+    async fn wrong_arguments_are_errors_not_silently_ignored() {
+        let p = fixture().await;
+        let err = |name: &'static str, args: Value| {
+            let p = p.clone();
+            async move { call(&p, name, &args).await.unwrap().unwrap_err() }
+        };
+        assert!(err("list_meetings", json!({"limit": "10"})).await.contains("`limit` must be a whole number"));
+        assert!(err("list_meetings", json!({"offset": -1})).await.contains("`offset`"));
+        assert!(err("list_meetings", json!({"from": 20261023})).await.contains("`from` must be a string"));
+        assert!(err("list_meetings", json!({"from": "2026-10-25", "to": "2026-10-23"})).await.contains("`from` must be before `to`"));
+        assert!(err("get_meeting", json!({"id": "m1", "include_transcript": "no"})).await.contains("`include_transcript` must be true or false"));
+        assert!(err("get_meeting", json!({"id": "m1", "transcript_limit": 1.5})).await.contains("`transcript_limit`"));
+        assert!(err("search_transcripts", json!({"query": "lento", "mode": "classic", "meeting_id": "nope"})).await.contains("No meeting with id 'nope'"));
+        assert!(err("search_transcripts", json!({"query": "lento", "mode": "classic", "limit": "3"})).await.contains("`limit`"));
+        // the same day as `from` and `to` is that whole day
+        assert!(call(&p, "list_meetings", &json!({"from": "2026-10-23", "to": "2026-10-23"})).await.unwrap().is_ok());
     }
 
     async fn fixture() -> SqlitePool {
@@ -459,6 +606,40 @@ mod tests {
         assert!(meeting_markdown(&library::load(&p, "m1").await.unwrap().unwrap(), true, false, Some(&Page::new(&library::load(&p, "m1").await.unwrap().unwrap().lines, 0, None))).contains("## Transcript\n"));
     }
 
+    /// Short lines: the times and the speaker of each one count towards the page, and in
+    /// markdown the header and the summary come once.
+    #[tokio::test]
+    async fn pages_stay_within_the_budget_and_markdown_pages_join_into_one_document() {
+        let p = pool().await;
+        let lines: Vec<(f64, &str, &str)> = (0..900).map(|i| (i as f64 * 2.0, if i % 2 == 0 { "Rossi" } else { "Bianchi" }, "sì")).collect();
+        meeting(&p, "m1", "Lunga", "2026-10-23T10:00:00+00:00", &lines).await;
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, result) VALUES ('m1', 'completed', ?)")
+            .bind(json!({"markdown": "**Decisioni**\n\nSi rilascia."}).to_string())
+            .execute(&p)
+            .await
+            .unwrap();
+        let (mut offset, mut pages, mut document) = (0, 0, String::new());
+        loop {
+            let args = json!({"id": "m1", "transcript_offset": offset});
+            let reply = call(&p, "get_meeting", &args).await.unwrap().unwrap();
+            let m: Value = serde_json::from_str(&reply).unwrap();
+            assert!(m["transcript"].to_string().len() <= TRANSCRIPT_CHARS, "page of {} characters", m["transcript"].to_string().len());
+            let mut args = args;
+            args["format"] = json!("markdown");
+            let md = call(&p, "get_meeting", &args).await.unwrap().unwrap();
+            assert_eq!(md.starts_with("# Lunga"), offset == 0);
+            document.push_str(&md);
+            pages += 1;
+            match m["next_transcript_offset"].as_u64() {
+                Some(n) => offset = n,
+                None => break,
+            }
+        }
+        assert!(pages > 2, "{pages} pages");
+        assert_eq!((document.matches("# Lunga").count(), document.matches("Si rilascia.").count(), document.matches("## Trascrizione").count()), (1, 1, 1));
+        assert_eq!(document.matches("sì").count(), 900);
+    }
+
     #[test]
     fn markdown_puts_a_note_inside_a_turn_when_its_instant_falls_between_lines() {
         let line = |start: f64, text: &str| library::Line { start, end: start + 1.0, speaker: Some("Rossi".into()), text: text.into() };
@@ -474,6 +655,57 @@ mod tests {
         assert!(meeting_markdown(&m, true, true, Some(&Page::new(&m.lines, 0, None))).ends_with("due\n\n> Nota [01:39] in mezzo\n"));
     }
 
+    /// The sidebar used to look for the whole phrase in one transcript line (`LIKE '%…%'`).
+    #[tokio::test]
+    async fn the_sidebar_finds_words_apart_and_in_notes_one_hit_per_meeting() {
+        let p = pool().await;
+        meeting(&p, "a", "SAL portale", "2026-10-20T09:00:00Z", &[(1.0, "Rossi", "Siamo in ritardo per le credenziali di produzione"), (5.0, "Rossi", "Le credenziali arrivano lunedì")]).await;
+        meeting(&p, "b", "Analisi", "2026-10-21T09:00:00Z", &[(1.0, "Bianchi", "Parliamo del tracciato")]).await;
+        sqlx::query("INSERT INTO meeting_note_entries (id, meeting_id, text, offset_ms, created_at, updated_at) VALUES ('n1', 'b', 'chiedere le credenziali del collaudo', 2000, '2026-10-21T09:00:02Z', '2026-10-21T09:00:02Z')").execute(&p).await.unwrap();
+        search::sync_text(&p).await.unwrap();
+        let hits = sidebar_hits(&p, "credenziali produzione", None).await.unwrap();
+        assert_eq!(hits.iter().map(|h| h.meeting_id.as_str()).collect::<Vec<_>>(), ["a"]);
+        let hits = sidebar_hits(&p, "collaudo", None).await.unwrap();
+        assert_eq!(hits.iter().map(|h| (h.meeting_id.as_str(), h.kind.as_str())).collect::<Vec<_>>(), [("b", "note")]);
+        // two lines of "a" and the note of "b" hold the word: one hit each
+        let mut ids: Vec<String> = sidebar_hits(&p, "credenziali", None).await.unwrap().into_iter().map(|h| h.meeting_id).collect();
+        ids.sort();
+        assert_eq!(ids, ["a", "b"]);
+        // few meetings by the words: the ones found by meaning fill in, without repeating a meeting
+        sqlx::query("UPDATE search_chunks SET embedding = ? WHERE meeting_id = 'b' AND kind = 'transcript'").bind(embedding::to_blob(&[1.0, 0.0])).execute(&p).await.unwrap();
+        let hits = sidebar_hits(&p, "produzione", Some(vec![1.0, 0.0])).await.unwrap();
+        assert_eq!(hits.iter().map(|h| h.meeting_id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert!(sidebar_search(&p, "  ").await.unwrap().is_empty());
+        // no meeting holds all the words: nothing (the MCP tool answers with any of them)
+        assert!(sidebar_hits(&p, "credenziali xyzzy", None).await.unwrap().is_empty());
+        assert_eq!(find_hits(&p, "credenziali xyzzy", "classic", 10, None, Err(String::new())).await.unwrap().0.len(), 2);
+        // what the command gives the sidebar: the title, the excerpt as plain text
+        let results = crate::api::search_results(&p, "credenziali produzione").await.unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!((results[0].id.as_str(), results[0].title.as_str()), ("a", "SAL portale"));
+        assert!(results[0].match_context.contains("credenziali di produzione") && !results[0].match_context.contains("**"), "{}", results[0].match_context);
+        // where to open the meeting: the line the excerpt starts at; a summary has none
+        assert_eq!(results[0].transcript_offset, Some(0));
+        assert_eq!(serde_json::to_value(&results[0]).unwrap()["transcriptOffset"], 0);
+        sqlx::query("INSERT INTO summary_processes (meeting_id, status, updated_at, result) VALUES ('b', 'completed', '2026-10-22T08:00:00+00:00', ?)")
+            .bind(json!({"markdown": "**Decisioni**\n\nSi passa al tracciato xml."}).to_string()).execute(&p).await.unwrap();
+        search::sync_text(&p).await.unwrap();
+        let results = crate::api::search_results(&p, "xml").await.unwrap();
+        assert_eq!(results[0].transcript_offset, None);
+        assert!(serde_json::to_value(&results[0]).unwrap().get("transcriptOffset").is_none());
+    }
+
+    #[tokio::test]
+    async fn json_pages_after_the_first_do_not_repeat_the_summary() {
+        let p = fixture().await;
+        let first = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_limit": 1})).await);
+        assert!(first["summary"].as_str().is_some_and(|s| !s.is_empty()), "{first}");
+        let later = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": 1})).await);
+        assert!(later.get("summary").is_none() && later["transcript"].as_array().is_some_and(|t| !t.is_empty()), "{later}");
+        let no_transcript = parse(call(&p, "get_meeting", &json!({"id": "m1", "include_transcript": false})).await);
+        assert!(no_transcript["summary"].as_str().is_some());
+    }
+
     #[tokio::test]
     async fn search_modes_and_degradation_without_a_model() {
         let p = fixture().await;
@@ -484,6 +716,16 @@ mod tests {
         assert_eq!((r["results"][0]["meeting_title"].clone(), r["results"][0]["at"].clone()), (json!("Sprint review"), json!("00:06")));
         let r: Value = serde_json::from_str(&run_search(&p, "luglio", "classic", 10, None, none()).await.unwrap()).unwrap();
         assert_eq!((r["results"][0]["kind"].clone(), r["results"][0]["at"].clone()), (json!("summary"), Value::Null));
+        assert_eq!(r["results"][0]["transcript_offset"], Value::Null);
+        // a hit says where to open the transcript: the note (6 s) is in the page that starts at the line before it
+        let r: Value = serde_json::from_str(&run_search(&p, "budget", "classic", 10, None, none()).await.unwrap()).unwrap();
+        assert_eq!(r["results"][0]["transcript_offset"], 1);
+        let m = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": 1})).await);
+        assert!(m["notes"].as_array().unwrap().iter().any(|n| n["text"].as_str().unwrap().contains("budget")), "{m}");
+        let r: Value = serde_json::from_str(&run_search(&p, "lento", "classic", 10, None, none()).await.unwrap()).unwrap();
+        let at = r["results"][0]["transcript_offset"].as_u64().unwrap();
+        let m = parse(call(&p, "get_meeting", &json!({"id": "m1", "transcript_offset": at})).await);
+        assert!(m["transcript"].as_array().unwrap().iter().any(|l| l["text"] == "Il sistema è lento"));
         // hybrid degrades to classic with a warning; smart refuses
         let r: Value = serde_json::from_str(&run_search(&p, "sistema", "hybrid", 10, None, none()).await.unwrap()).unwrap();
         assert_eq!(r["results"].as_array().unwrap().len(), 1);

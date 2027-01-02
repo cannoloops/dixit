@@ -84,21 +84,11 @@ export function SummaryModelSettings({ refetchTrigger, picker }: SummaryModelSet
 
   // Listen for model config updates from other components
   useEffect(() => {
-    const setupListener = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
-      const unlisten = await listen<ModelConfig>('model-config-updated', (event) => {
-        console.log('SummaryModelSettings received model-config-updated event:', event.payload);
-        setModelConfig(event.payload);
-      });
-
-      return unlisten;
-    };
-
-    let cleanup: (() => void) | undefined;
-    setupListener().then(fn => cleanup = fn);
+    const pending = import('@tauri-apps/api/event').then(({ listen }) =>
+      listen<ModelConfig>('model-config-updated', (event) => setModelConfig(event.payload)));
 
     return () => {
-      cleanup?.();
+      pending.then((stop) => stop(), () => {});
     };
   }, []);
 
@@ -135,7 +125,6 @@ export function SummaryModelSettings({ refetchTrigger, picker }: SummaryModelSet
         </div>
         <ModelSettingsModal
           modelConfig={modelConfig}
-          setModelConfig={setModelConfig}
           onSave={handleSaveModelConfig}
           skipInitialFetch={true}
         />

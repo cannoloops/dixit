@@ -17,7 +17,7 @@ import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { useTranscripts } from '@/contexts/TranscriptContext';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useSummariesInProgress, phaseLabel, cancelSummaryJob, type SummaryJob } from '@/hooks/useSummariesInProgress';
+import { useSummariesInProgress, useFinalPass, phaseLabel, cancelSummaryJob, type SummaryJob } from '@/hooks/useSummariesInProgress';
 import { LiveIndicator, StateStamp } from '@/components/dixit';
 import { cn, meetingDisplayTitle } from '@/lib/utils';
 import { locale } from '@/i18n';
@@ -37,6 +37,7 @@ import { Label } from '@/components/ui/label';
 
 import Logo from '../Logo';
 import Info from '../Info';
+import { userError } from '@/lib/userError';
 
 /** Compact meeting length for the archive: "14 min", "1h19". */
 function formatDuration(seconds: number): string {
@@ -46,9 +47,9 @@ function formatDuration(seconds: number): string {
 
 // Sidebar controls.
 const railItem =
-  'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-rail-foreground transition-colors duration-150 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-rail-muted';
+  'flex h-8 w-full items-center gap-2 rounded-sm px-2 text-sm text-rail-foreground transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2 [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0 [&_svg]:text-rail-muted';
 const railIcon =
-  'flex h-8 w-8 items-center justify-center rounded-sm text-rail-muted transition-colors duration-150 hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4';
+  'flex h-8 w-8 items-center justify-center rounded-sm text-rail-muted transition-colors duration-150 hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-rail-accent focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:h-4 [&_svg]:w-4';
 
 const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -82,7 +83,10 @@ const Sidebar: React.FC = () => {
     isSearching,
     meetings,
     setMeetings,
-    serverAddress
+    serverAddress,
+    searchFailed,
+    meetingsFailed,
+    refetchMeetings,
   } = useSidebar();
 
   // Get recording state from RecordingStateContext (single source of truth)
@@ -227,11 +231,10 @@ const Sidebar: React.FC = () => {
       return unlisten;
     };
 
-    let cleanup: (() => void) | undefined;
-    setupListener().then(fn => cleanup = fn);
+    const pending = setupListener();
 
     return () => {
-      cleanup?.();
+      pending.then((stop) => stop(), () => {});
     };
   }, []);
 
@@ -329,7 +332,7 @@ const Sidebar: React.FC = () => {
         if (moveFolder && ['busy', 'outside', 'shared', 'failed'].includes(result?.folder ?? '')) foldersKept += 1;
       } catch (error) {
         console.error('Failed to delete meeting:', id, error);
-        firstError ??= error instanceof Error ? error.message : String(error);
+        firstError ??= userError(error);
       }
     }
 
@@ -440,7 +443,7 @@ const Sidebar: React.FC = () => {
     } catch (error) {
       console.error('Failed to update meeting title:', error);
       toast.error(t('titleUpdateFailed'), {
-        description: error instanceof Error ? error.message : String(error)
+        description: userError(error)
       });
     }
   };
@@ -471,28 +474,39 @@ const Sidebar: React.FC = () => {
 
   const openMeeting = (meeting: CurrentMeeting) => {
     setCurrentMeeting({ id: meeting.id, title: meeting.title });
-    router.push(`/meeting-details?id=${meeting.id}`);
+    const offset = searchQuery.trim()
+      ? searchResults.find((result) => result.id === meeting.id)?.transcriptOffset
+      : null;
+    router.push(`/meeting-details?id=${meeting.id}${offset == null ? '' : `&line=${offset}`}`);
   };
 
   // Summaries on their way or running, automatic and manual: each one can be stopped from here.
   const summaryJobs = useSummariesInProgress();
   const stopSummaryJob = async (job: SummaryJob) => {
-    const done = await cancelSummaryJob(job).catch(() => false);
-    if (!done) toast.info(t('summaryAlreadyDone'));
+    const done = await cancelSummaryJob(job).catch(() => null);
+    if (done === null) toast.error(t('summaryCancelFailed'));
+    else if (!done) toast.info(t('summaryAlreadyDone'));
     else if (job.phase === 'generating') toast.info(t('summaryStopped'));
     else toast.info(t('autoSummaryCancelled'), { description: t('autoSummaryCancelledDesc') });
   };
 
+  const finalPass = useFinalPass();
   const renderSummaryJobs = () => {
-    const rows = summaryJobs.flatMap((job) => {
+    // A final transcript with no summary behind it (cancelled, or automatic summary off).
+    const transcriptOnly: SummaryJob[] =
+      finalPass && !summaryJobs.some((job) => job.meeting_id === finalPass.meeting_id)
+        ? [{ meeting_id: finalPass.meeting_id, phase: 'transcribing', progress: finalPass.progress } as SummaryJob]
+        : [];
+    const rows = [...summaryJobs, ...transcriptOnly].flatMap((job) => {
       const meeting = meetings.find((m) => m.id === job.meeting_id);
       return meeting ? [{ job, meeting }] : [];
     });
     if (rows.length === 0) return null;
+    const heading = summaryJobs.length > 0 ? t('summariesInProgress') : t('transcriptInProgress');
     return (
-      <section aria-label={t('summariesInProgress')} className="shrink-0 border-t border-rail-border px-2 pb-2">
+      <section aria-label={heading} className="shrink-0 border-t border-rail-border px-2 pb-2">
         <div className="flex h-7 items-center justify-between px-2 text-xs text-rail-muted">
-          <span className="font-medium">{t('summariesInProgress')}</span>
+          <span className="font-medium">{heading}</span>
           <span className="tabular-nums">{rows.length}</span>
         </div>
         {rows.map(({ job, meeting }) => {
@@ -504,7 +518,7 @@ const Sidebar: React.FC = () => {
                 onClick={() => openMeeting(meeting)}
                 aria-current={currentMeeting?.id === meeting.id ? 'page' : undefined}
                 className={cn(
-                  'flex w-full flex-col gap-0.5 rounded-sm px-2 py-1 text-left transition-colors duration-150 group-hover:pr-9 group-has-focus-visible:pr-9 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+                  'flex w-full flex-col gap-0.5 rounded-sm px-2 py-1 text-left transition-colors duration-150 group-hover:pr-9 group-has-focus-visible:pr-9 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
                   currentMeeting?.id === meeting.id && 'bg-rail-active'
                 )}
               >
@@ -519,15 +533,18 @@ const Sidebar: React.FC = () => {
                   </span>
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => void stopSummaryJob(job)}
-                className={cn(railIcon, 'absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 group-hover:flex group-has-focus-visible:flex')}
-                aria-label={stopLabel}
-                title={stopLabel}
-              >
-                <X />
-              </button>
+              {/* A final transcript on its own cannot be stopped from here. */}
+              {summaryJobs.includes(job) && (
+                <button
+                  type="button"
+                  onClick={() => void stopSummaryJob(job)}
+                  className={cn(railIcon, 'absolute right-1 top-1/2 hidden h-6 w-6 -translate-y-1/2 group-hover:flex group-has-focus-visible:flex')}
+                  aria-label={stopLabel}
+                  title={stopLabel}
+                >
+                  <X />
+                </button>
+              )}
             </div>
           );
         })}
@@ -634,14 +651,14 @@ const Sidebar: React.FC = () => {
           aria-current={isActive ? 'page' : undefined}
           aria-pressed={selectedIds.size > 0 ? isSelected : undefined}
           className={cn(
-            'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-rail-foreground transition-colors duration-150 group-hover:pr-16 group-has-focus-visible:pr-16 focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+            'flex h-7 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-rail-foreground transition-colors duration-150 group-hover:pr-16 group-has-focus-visible:pr-16 focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
             isSelected
               ? 'bg-rail-accent/25 hover:bg-rail-accent/30'
               : isActive ? 'bg-rail-active' : 'hover:bg-rail-active',
             isActive && 'font-medium'
           )}
         >
-          <span className="w-10 shrink-0 text-xs tabular-nums text-rail-muted">{time}</span>
+          <span className={cn('w-10 shrink-0 text-xs tabular-nums', isSelected ? 'text-rail-foreground' : 'text-rail-muted')}>{time}</span>
           <span className="min-w-0 flex-1 truncate" title={meeting.title}>{meetingDisplayTitle(meeting.title)}</span>
           {meeting.unnamed_speakers && (
             <span
@@ -651,7 +668,7 @@ const Sidebar: React.FC = () => {
             />
           )}
           {meeting.duration_secs ? (
-            <span className="shrink-0 text-xs tabular-nums text-rail-muted group-hover:hidden group-has-focus-visible:hidden">
+            <span className={cn('shrink-0 text-xs tabular-nums group-hover:hidden group-has-focus-visible:hidden', isSelected ? 'text-rail-foreground' : 'text-rail-muted')}>
               {formatDuration(meeting.duration_secs)}
             </span>
           ) : null}
@@ -782,12 +799,12 @@ const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={() => router.push('/')}
-            aria-label={t('openLive')}
             className={cn(
-              'mb-1 flex w-full flex-col items-start gap-1 rounded-sm px-2 py-1.5 text-left transition-colors duration-150 hover:bg-rail-active focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-rail-accent',
+              'mb-1 flex w-full flex-col items-start gap-1 rounded-sm px-2 py-1.5 text-left transition-colors duration-150 hover:bg-rail-active focus-visible:outline-rail-accent focus-visible:-outline-offset-2',
               pathname === '/' && 'bg-rail-active'
             )}
           >
+            <span className="sr-only">{t('openLive')}</span>
             {isRecording ? (
               <LiveIndicator onRail className="text-rail-foreground" />
             ) : (
@@ -799,7 +816,20 @@ const Sidebar: React.FC = () => {
 
         {renderArchive()}
 
-        {visibleMeetings.length === 0 && !(query && isSearching) && (
+        {(meetingsFailed || (query && searchFailed)) && (
+          <div role="alert" className="px-2 py-3 text-xs text-error">
+            <p>{meetingsFailed ? t('meetingsFailed') : t('searchFailed')}</p>
+            <button
+              type="button"
+              className="mt-1 font-medium underline"
+              onClick={() => (meetingsFailed ? void refetchMeetings() : void searchTranscripts(searchQuery))}
+            >
+              {t('retry')}
+            </button>
+          </div>
+        )}
+
+        {visibleMeetings.length === 0 && !meetingsFailed && !(query && (isSearching || searchFailed)) && (
           <p className="px-2 py-3 text-xs text-rail-muted">
             {query ? t('noResults', { query: searchQuery.trim() }) : t('noMeetings')}
           </p>

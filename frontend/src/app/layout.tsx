@@ -1,7 +1,7 @@
 'use client'
 
 import './globals.css'
-import { Montserrat, Open_Sans } from 'next/font/google'
+import localFont from 'next/font/local'
 import { lang } from '@/i18n'
 import { t } from '@/i18n/shell'
 import Sidebar from '@/components/Sidebar'
@@ -33,15 +33,21 @@ import { ImportDialogProvider } from '@/contexts/ImportDialogContext'
 import { isAudioExtension, getAudioFormatsDisplayList } from '@/constants/audioFormats'
 
 
-// Design system fonts, self-hosted by next/font at build.
-const montserrat = Montserrat({
-  subsets: ['latin'],
-  weight: ['600', '700'],
+// Design system fonts, from the files in public/fonts (OFL, licences beside them): a build without
+// network must not fall back to system fonts. Variable fonts, latin subset, declared once per weight
+// used so that other weights (font-medium) resolve as they did with Google Fonts.
+const montserrat = localFont({
+  src: [
+    { path: '../../public/fonts/montserrat-latin.woff2', weight: '600' },
+    { path: '../../public/fonts/montserrat-latin.woff2', weight: '700' },
+  ],
   variable: '--font-montserrat',
 })
-const openSans = Open_Sans({
-  subsets: ['latin'],
-  weight: ['400', '600'],
+const openSans = localFont({
+  src: [
+    { path: '../../public/fonts/open-sans-latin.woff2', weight: '400' },
+    { path: '../../public/fonts/open-sans-latin.woff2', weight: '600' },
+  ],
   variable: '--font-open-sans',
 })
 
@@ -80,6 +86,11 @@ export default function RootLayout({
 }: {
   children: React.ReactNode
 }) {
+  // The static export bakes the build machine's language into <html>: set the real one.
+  useEffect(() => {
+    document.documentElement.lang = lang
+  }, [])
+
   const [showOnboarding, setShowOnboarding] = useState(false)
   // Render only on the client: language and appearance come from the system at runtime,
   // so the statically exported HTML must not carry text that would mismatch on hydration.

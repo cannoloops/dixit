@@ -5,6 +5,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { useIsLinux } from '@/hooks/usePlatform';
 import { Button } from '@/components/ui/button';
 import { t } from '@/i18n/shell';
+import { t as tPerm } from '@/i18n/onboarding';
+import { toast } from 'sonner';
 
 interface PermissionWarningProps {
   hasMicrophone: boolean;
@@ -39,6 +41,7 @@ export function PermissionWarning({
         await invoke('open_system_settings', { preferencePane: 'Privacy_Microphone' });
       } catch (error) {
         console.error('Failed to open microphone settings:', error);
+        toast.error(tPerm('openSettingsFailed'));
       }
     }
   };
@@ -49,6 +52,7 @@ export function PermissionWarning({
         await invoke('open_system_settings', { preferencePane: 'Privacy_ScreenCapture' });
       } catch (error) {
         console.error('Failed to open screen recording settings:', error);
+        toast.error(tPerm('openSettingsFailed'));
       }
     }
   };

@@ -14,6 +14,76 @@ pub(crate) async fn acquire_engine_lifecycle_lock() -> OwnedMutexGuard<()> {
     ENGINE_LIFECYCLE_LOCK.clone().lock_owned().await
 }
 
+/// One batch job on the Whisper engine at a time: the final pass after a call, a manual
+/// retranscription, an import. Each one loads its model and unloads it at the end, so two
+/// together would pull the model from under each other; the second one waits its turn.
+static BATCH_JOB_LOCK: Lazy<Arc<AsyncMutex<()>>> = Lazy::new(|| Arc::new(AsyncMutex::new(())));
+
+pub(crate) async fn acquire_batch_job() -> OwnedMutexGuard<()> {
+    BATCH_JOB_LOCK.clone().lock_owned().await
+}
+
+/// Waits for the engine like `acquire_batch_job`; None if `cancelled` turns true before the turn
+/// comes, so a job can be called off while it is still in the queue.
+// ponytail: polls a flag every 200 ms; a token per job if batch jobs ever get a real queue.
+pub(crate) async fn acquire_batch_job_unless(cancelled: impl Fn() -> bool) -> Option<OwnedMutexGuard<()>> {
+    let turn = acquire_batch_job();
+    tokio::pin!(turn);
+    loop {
+        tokio::select! {
+            job = &mut turn => return (!cancelled()).then_some(job),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(200)) => {
+                if cancelled() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+/// The progress lines of import and retranscription, written in English where they are emitted
+/// (decoder included), in the interface's language.
+pub(crate) fn progress_text(english: &str) -> String {
+    progress_text_in(crate::i18n::it(), english)
+}
+
+fn progress_text_in(italian: bool, english: &str) -> String {
+    // ponytail: phrase table applied in order; a message not listed stays in English.
+    const PHRASES: &[(&str, &str)] = &[
+        ("Creating meeting folder...", "Creazione della cartella…"),
+        ("Copying audio file...", "Copia del file audio…"),
+        ("Decoding audio file...", "Lettura del file audio…"),
+        ("Decoding audio: ", "Lettura dell'audio: "),
+        ("Decoding complete", "Lettura completata"),
+        ("Converting audio format...", "Conversione dell'audio…"),
+        ("Resampling audio: ", "Conversione dell'audio: "),
+        ("Detecting speech segments...", "Ricerca del parlato…"),
+        (" found)", " trovati)"),
+        ("Loading transcription engine...", "Caricamento del modello…"),
+        ("Transcribing segment ", "Trascrizione del segmento "),
+        (" of ", " di "),
+        ("Saving transcripts...", "Salvataggio della trascrizione…"),
+        ("Creating meeting...", "Creazione della riunione…"),
+        ("Writing transcript files...", "Scrittura dei file…"),
+        ("Retranscription complete", "Ritrascrizione completata"),
+        ("Import complete", "Importazione completata"),
+    ];
+    if !italian {
+        return english.to_string();
+    }
+    PHRASES.iter().fold(english.to_string(), |text, (en, it)| text.replace(en, it))
+}
+
+/// What a job waiting for the engine shows.
+pub(crate) fn queued_text() -> &'static str {
+    crate::i18n::tr("In coda: un'altra trascrizione è in corso", "Queued: another transcription is running")
+}
+
+/// A batch job holds the engine right now: nobody else unloads its model.
+pub(crate) fn batch_job_running() -> bool {
+    BATCH_JOB_LOCK.try_lock().is_err()
+}
+
 /// Unload the transcription engine after a batch job (import or retranscription).
 /// Skips unloading if a live recording is currently in progress, since recording
 /// uses the same global engine instances.
@@ -214,6 +284,43 @@ pub(crate) fn split_segment_at_silence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn second_batch_job_waits_for_the_first() {
+        let first = acquire_batch_job().await;
+        assert!(batch_job_running());
+        let second = tokio::spawn(async {
+            let _job = acquire_batch_job().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "the second job waits instead of failing");
+        drop(first);
+        second.await.unwrap(); // other tests queue on the same lock: "free again" cannot be asserted
+    }
+
+    #[test]
+    fn progress_lines_follow_the_interface_language() {
+        assert_eq!(progress_text_in(true, "Transcribing segment 3 of 120 (4.2s)..."), "Trascrizione del segmento 3 di 120 (4.2s)...");
+        assert_eq!(progress_text_in(true, "Detecting speech segments... 40% (12 found)"), "Ricerca del parlato… 40% (12 trovati)");
+        assert_eq!(progress_text_in(true, "Decoding audio: 55%"), "Lettura dell'audio: 55%");
+        assert_eq!(progress_text_in(false, "Import complete"), "Import complete");
+    }
+
+    #[tokio::test]
+    async fn a_queued_batch_job_can_be_called_off() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let running = acquire_batch_job().await;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let queued = tokio::spawn(async move { acquire_batch_job_unless(|| flag.load(Ordering::SeqCst)).await.is_some() });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!queued.is_finished(), "it waits its turn");
+        cancel.store(true, Ordering::SeqCst);
+        let got_the_engine = tokio::time::timeout(std::time::Duration::from_secs(5), queued).await;
+        assert!(!got_the_engine.expect("called off while the first still runs").unwrap());
+        drop(running);
+        assert!(acquire_batch_job_unless(|| false).await.is_some(), "not cancelled: it gets its turn");
+    }
 
     #[tokio::test]
     async fn test_engine_lifecycle_lock_serializes_acquirers() {

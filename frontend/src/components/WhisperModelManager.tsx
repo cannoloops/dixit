@@ -14,6 +14,7 @@ import {
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
 import { t } from '@/i18n/models';
 import { ModelList, ModelListError, ModelListLoading, ModelRow, ModelRowState, modelErrorMessage } from './ModelRow';
+import { userError } from '@/lib/userError';
 
 const basicModelNames = ["small", "medium-q5_0", "large-v3-q5_0", "large-v3-turbo", "large-v3"];
 
@@ -175,9 +176,9 @@ export function ModelManager({
         setInitialized(true);
       } catch (err) {
         console.error('Failed to initialize Whisper:', err);
-        setError(err instanceof Error ? err.message : t('loadModelsFailed'));
+        setError(userError(err));
         toast.error(t('loadTranscriptionModelsFailed'), {
-          description: err instanceof Error ? err.message : t('unknownError'),
+          description: userError(err),
           duration: 5000
         });
       } finally {
@@ -190,15 +191,12 @@ export function ModelManager({
 
   // Set up event listeners for download progress
   useEffect(() => {
-    let unlistenProgress: (() => void) | null = null;
-    let unlistenComplete: (() => void) | null = null;
-    let unlistenError: (() => void) | null = null;
-
-    const setupListeners = async () => {
+    const pending: Promise<() => void>[] = [];
+    const setupListeners = () => {
       console.log('[ModelManager] Setting up event listeners...');
 
       // Download progress with throttling
-      unlistenProgress = await listen<{ modelName: string; progress: number }>(
+      pending.push(listen<{ modelName: string; progress: number }>(
         'model-download-progress',
         (event) => {
           const { modelName, progress } = event.payload;
@@ -223,10 +221,10 @@ export function ModelManager({
             );
           }
         }
-      );
+      ));
 
       // Download complete
-      unlistenComplete = await listen<{ modelName: string }>(
+      pending.push(listen<{ modelName: string }>(
         'model-download-complete',
         (event) => {
           const { modelName } = event.payload;
@@ -264,10 +262,10 @@ export function ModelManager({
             }
           }
         }
-      );
+      ));
 
       // Download error
-      unlistenError = await listen<{ modelName: string; error: string }>(
+      pending.push(listen<{ modelName: string; error: string }>(
         'model-download-error',
         (event) => {
           const { modelName, error } = event.payload;
@@ -301,16 +299,14 @@ export function ModelManager({
             }
           });
         }
-      );
+      ));
     };
 
     setupListeners();
 
     return () => {
       console.log('[ModelManager] Cleaning up event listeners...');
-      if (unlistenProgress) unlistenProgress();
-      if (unlistenComplete) unlistenComplete();
-      if (unlistenError) unlistenError();
+      pending.forEach((p) => p.then((stop) => stop(), () => {}));
       for (const timer of cancellationReconcileTimersRef.current.values()) {
         clearTimeout(timer);
       }
@@ -326,8 +322,11 @@ export function ModelManager({
         model: modelName,
         apiKey: null
       });
+      return true;
     } catch (error) {
       console.error('Failed to save model selection:', error);
+      toast.error(t('selectionNotSaved'), { description: String(error) });
+      return false;
     }
   };
 
@@ -351,7 +350,7 @@ export function ModelManager({
     } catch (err) {
       console.error('Failed to cancel download:', err);
       toast.error(t('cancelFailed'), {
-        description: err instanceof Error ? err.message : t('unknownError'),
+        description: userError(err),
         duration: 4000
       });
     }
@@ -389,7 +388,7 @@ export function ModelManager({
         return newSet;
       });
 
-      const errorMessage = err instanceof Error ? err.message : t('downloadFailedFallback');
+      const errorMessage = userError(err);
       setModels(prev =>
         prev.map(model =>
           model.name === modelName ? { ...model, status: { Error: errorMessage } } : model
@@ -401,12 +400,10 @@ export function ModelManager({
   const selectModel = async (modelName: string) => {
     setHasUserSelection(true);
 
+    if (autoSave && !(await saveModelSelection(modelName))) return;
+
     if (onModelSelect) {
       onModelSelect(modelName);
-    }
-
-    if (autoSave) {
-      await saveModelSelection(modelName);
     }
 
     const displayName = getDisplayName(modelName);
@@ -437,7 +434,7 @@ export function ModelManager({
     } catch (err) {
       console.error('Failed to delete model:', err);
       toast.error(t('deleteFailedTitle', { name: displayName }), {
-        description: err instanceof Error ? err.message : t('deleteFailedFallback'),
+        description: userError(err),
         duration: 4000
       });
     }

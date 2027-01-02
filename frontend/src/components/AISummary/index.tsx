@@ -68,6 +68,7 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   const [isDragging, setIsDragging] = useState(false);
   const [dragStartBlock, setDragStartBlock] = useState<string | null>(null);
   const hiddenInputRef = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   // History management
   const [history, setHistory] = useState<Summary[]>([currentSummary]);
@@ -406,6 +407,10 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey)) {
+        // Text fields outside the summary keep their own undo and copy.
+        const el = e.target as HTMLElement;
+        if (el instanceof HTMLInputElement) return;
+        if ((el instanceof HTMLTextAreaElement || el.isContentEditable) && !rootRef.current?.contains(el)) return;
         if (e.key === 'z') {
           e.preventDefault();
           if (e.shiftKey) {
@@ -413,7 +418,8 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
           } else {
             handleUndo();
           }
-        } else if (e.key === 'c') {
+        } else if (e.key === 'c' && selectedBlocks.length > 1) {
+          // Only a multi-block selection is ours to copy: otherwise the clipboard would be emptied.
           const blockContents = selectedBlocks.map(blockId => {
             for (const [sectionKey, section] of Object.entries(currentSummary)) {
               const block = section.blocks.find(b => b.id === blockId);
@@ -651,7 +657,7 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   }
 
   return (
-    <div className="relative">
+    <div ref={rootRef} className="relative">
 
       
       {selectedBlocks.length > 1 && (

@@ -213,6 +213,32 @@ impl SummaryProcessesRepository {
         .await?;
         Ok(update.rows_affected() == 1)
     }
+
+    /// At startup no generation can be running: one still `pending` was cut off when Dixit closed.
+    /// It ends as cancelled, with the previous summary back, so the view offers Generate again
+    /// instead of waiting for a result that will never come. Returns how many were closed.
+    pub async fn close_interrupted(pool: &SqlitePool) -> Result<u64, sqlx::Error> {
+        let now = Utc::now();
+        Ok(sqlx::query(
+            r#"
+            UPDATE summary_processes
+            SET
+                status = 'cancelled',
+                updated_at = ?,
+                end_time = ?,
+                error = 'Interrupted: Dixit was closed while the summary was being generated',
+                result = COALESCE(result_backup, result),
+                result_backup = NULL,
+                result_backup_timestamp = NULL
+            WHERE LOWER(status) IN ('pending', 'processing')
+            "#,
+        )
+        .bind(now)
+        .bind(now)
+        .execute(pool)
+        .await?
+        .rows_affected())
+    }
 }
 
 #[cfg(test)]
@@ -265,6 +291,24 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn startup_closes_summaries_left_pending_and_restores_the_previous_one() {
+        let pool = test_pool().await;
+        let started = Utc::now();
+        seed_pending(&pool, "first-ever", started, None, None).await;
+        seed_pending(&pool, "regenerating", started, Some("new"), Some("old")).await;
+        seed_pending(&pool, "done", started, None, None).await;
+        SummaryProcessesRepository::update_process_completed(&pool, "done", started, json!({"markdown": "ok"}), 1, 1.0).await.unwrap();
+
+        assert_eq!(SummaryProcessesRepository::close_interrupted(&pool).await.unwrap(), 2);
+        let rows: Vec<(String, String, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT meeting_id, status, result, result_backup FROM summary_processes ORDER BY meeting_id").fetch_all(&pool).await.unwrap();
+        assert_eq!(rows[0].1, "completed");
+        assert_eq!(rows[1], ("first-ever".into(), "cancelled".into(), None, None));
+        assert_eq!(rows[2], ("regenerating".into(), "cancelled".into(), Some("old".into()), None));
+        assert_eq!(SummaryProcessesRepository::close_interrupted(&pool).await.unwrap(), 0);
     }
 
     #[tokio::test]

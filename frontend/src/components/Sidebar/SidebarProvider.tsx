@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import type { SummaryProcessResponse } from '@/types';
 import { t } from '@/i18n/shell';
+import { userError } from '@/lib/userError';
 
 
 
@@ -31,6 +32,8 @@ interface TranscriptSearchResult {
   title: string;
   matchContext: string;
   timestamp: string;
+  /** Position of the matching line in the transcript; absent for hits in titles, notes, summaries. */
+  transcriptOffset?: number | null;
 }
 
 interface SummaryPoll {
@@ -64,6 +67,8 @@ interface SidebarContextType {
     onUpdate: (result: SummaryProcessResponse) => void | Promise<void>
   ) => void;
   stopSummaryPolling: (meetingId: string, processId?: string) => void;
+  searchFailed: boolean;
+  meetingsFailed: boolean;
   // Refetch meetings from backend
   refetchMeetings: () => Promise<void>;
 
@@ -79,14 +84,27 @@ export const useSidebar = () => {
   return context;
 };
 
+const COLLAPSED_KEY = 'dixit.sidebar.collapsed';
+
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [isCollapsed, setIsCollapsed] = useState(true);
+  // Open on the first launch, then as the user left it.
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(COLLAPSED_KEY) === '1') setIsCollapsed(true);
+    } catch {
+      // No storage: it just starts open.
+    }
+  }, []);
   const [meetings, setMeetings] = useState<CurrentMeeting[]>([]);
   const [sidebarItems, setSidebarItems] = useState<SidebarItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [meetingsFailed, setMeetingsFailed] = useState(false);
+  const searchSeqRef = React.useRef(0);
   const [serverAddress, setServerAddress] = useState('');
   const [transcriptServerAddress, setTranscriptServerAddress] = useState('');
   const summaryPollsRef = React.useRef(new Map<string, SummaryPoll>());
@@ -110,11 +128,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
           unnamed_speakers: meeting.unnamed_speakers
         }));
         setMeetings(transformedMeetings);
+        setMeetingsFailed(false);
         Analytics.trackBackendConnection(true);
       } catch (error) {
         console.error('Error fetching meetings:', error);
-        setMeetings([]);
-        Analytics.trackBackendConnection(false, error instanceof Error ? error.message : 'Unknown error');
+        setMeetingsFailed(true); // l'elenco già mostrato resta
+        Analytics.trackBackendConnection(false, userError(error));
       }
     }
   }, [serverAddress]);
@@ -145,6 +164,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   const toggleCollapse = () => {
     setIsCollapsed(!isCollapsed);
+    try {
+      localStorage.setItem(COLLAPSED_KEY, isCollapsed ? '0' : '1');
+    } catch {
+      // The choice just isn't remembered.
+    }
   };
 
   // Update current meeting when on home page
@@ -183,6 +207,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   // Function to search through meeting transcripts
   const searchTranscripts = async (query: string) => {
+    const seq = ++searchSeqRef.current; // una risposta vecchia non copre la ricerca nuova
+    setSearchFailed(false);
     if (!query.trim()) {
       setSearchResults([]);
       return;
@@ -193,12 +219,14 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
 
       const results = await invoke('api_search_transcripts', { query }) as TranscriptSearchResult[];
-      setSearchResults(results);
+      if (seq === searchSeqRef.current) setSearchResults(results);
     } catch (error) {
       console.error('Error searching transcripts:', error);
+      if (seq !== searchSeqRef.current) return;
       setSearchResults([]);
+      setSearchFailed(true);
     } finally {
-      setIsSearching(false);
+      if (seq === searchSeqRef.current) setIsSearching(false);
     }
   };
 
@@ -219,7 +247,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   ) => {
     stopSummaryPolling(meetingId);
     let pollCount = 0;
-    const maxPolls = 200;
+    let stale = 0; // risposte di un altro tentativo: dopo circa 15 minuti si smette
+    const maxStale = 200;
     const poll = async () => {
       const entry = summaryPollsRef.current.get(meetingId);
       if (!entry || entry.processId !== processId || entry.inFlight) {
@@ -228,25 +257,24 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       entry.inFlight = true;
       try {
         pollCount += 1;
-        if (pollCount >= maxPolls) {
-          await onUpdate({
-            status: 'error',
-            meetingName: null,
-            meeting_id: meetingId,
-            start: processId,
-            end: null,
-            data: null,
-            error: t('summaryTimeout'),
-          });
-          if (summaryPollsRef.current.get(meetingId) === entry) {
-            stopSummaryPolling(meetingId, processId);
-          }
-          return;
-        }
-
         const result = await invoke<SummaryProcessResponse>('api_get_summary', { meetingId });
         const current = summaryPollsRef.current.get(meetingId);
-        if (current !== entry || result.start !== processId) {
+        if (current !== entry) return;
+        if (result.start !== processId) {
+          if (++stale >= maxStale) {
+            await onUpdate({
+              status: 'error',
+              meetingName: null,
+              meeting_id: meetingId,
+              start: processId,
+              end: null,
+              data: null,
+              error: t('summaryTimeout'),
+            });
+            if (summaryPollsRef.current.get(meetingId) === entry) {
+              stopSummaryPolling(meetingId, processId);
+            }
+          }
           return;
         }
         await onUpdate(result);
@@ -273,7 +301,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
             start: processId,
             end: null,
             data: null,
-            error: error instanceof Error ? error.message : t('unknownError'),
+            error: userError(error),
           });
         } catch (callbackError) {
           console.error('Failed to handle summary polling error:', callbackError);
@@ -316,6 +344,8 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       searchTranscripts,
       searchResults,
       isSearching,
+      searchFailed,
+      meetingsFailed,
       setServerAddress,
       serverAddress,
       transcriptServerAddress,

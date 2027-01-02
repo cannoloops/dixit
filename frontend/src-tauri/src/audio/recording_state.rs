@@ -110,6 +110,10 @@ pub struct RecordingState {
     // Error handling
     error_count: AtomicU32,
     recoverable_error_count: AtomicU32,
+    /// Set when the errors, not a stop, ended the capture; read once by the error callback.
+    capture_lost: AtomicBool,
+    /// When the microphone last delivered samples (silence counts: it is the stream that lives).
+    last_mic_chunk: Mutex<Option<Instant>>,
     last_error: Mutex<Option<AudioError>>,
     error_callback: Mutex<Option<Box<dyn Fn(&AudioError) + Send + Sync>>>,
 
@@ -134,6 +138,8 @@ impl RecordingState {
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
+            capture_lost: AtomicBool::new(false),
+            last_mic_chunk: Mutex::new(None),
             last_error: Mutex::new(None),
             error_callback: Mutex::new(None),
             stats: Mutex::new(RecordingStats::default()),
@@ -235,7 +241,16 @@ impl RecordingState {
         *self.audio_sender.lock().unwrap() = Some(sender);
     }
 
+    /// No samples from the microphone for at least `quiet`: its stream is not running (a
+    /// device that went away for a moment leaves it paused), whatever the device list says.
+    pub fn mic_stream_stalled(&self, now: Instant, quiet: std::time::Duration) -> bool {
+        self.last_mic_chunk.lock().unwrap().map_or(true, |last| now.saturating_duration_since(last) >= quiet)
+    }
+
     pub fn send_audio_chunk(&self, chunk: AudioChunk) -> Result<()> {
+        if chunk.device_type == DeviceType::Microphone {
+            *self.last_mic_chunk.lock().unwrap() = Some(Instant::now());
+        }
         // Don't send audio chunks when paused
         if self.is_paused() {
             return Ok(()); // Silently discard chunks while paused
@@ -263,6 +278,25 @@ impl RecordingState {
         *self.error_callback.lock().unwrap() = Some(Box::new(callback));
     }
 
+    /// True once after the errors ended the capture: the caller then stops and saves for real.
+    pub fn take_capture_lost(&self) -> bool {
+        self.capture_lost.swap(false, Ordering::SeqCst)
+    }
+
+    /// A working stream is back (microphone swapped): old errors no longer count towards the limit.
+    pub fn reset_recoverable_errors(&self) {
+        self.recoverable_error_count.store(0, Ordering::SeqCst);
+        self.error_count.store(0, Ordering::SeqCst);
+    }
+
+    /// The errors end the capture (not a stop asked by the user or the autopilot).
+    fn end_capture(&self) {
+        if self.is_recording() {
+            self.capture_lost.store(true, Ordering::SeqCst);
+        }
+        self.stop_recording();
+    }
+
     pub fn report_error(&self, error: AudioError) {
         let count = self.error_count.fetch_add(1, Ordering::SeqCst) + 1;
 
@@ -274,12 +308,18 @@ impl RecordingState {
             // Allow more recoverable errors before stopping
             if recoverable_count >= 10 {
                 log::error!("Too many recoverable errors ({}), stopping recording", recoverable_count);
-                self.stop_recording();
+                self.end_capture();
             }
         } else {
             log::error!("Non-recoverable audio error: {:?}", error);
             // Stop immediately for non-recoverable errors
-            self.stop_recording();
+            self.end_capture();
+        }
+
+        // Fallback: stop recording after too many total errors
+        if count >= 15 {
+            log::error!("Too many total audio errors ({}), stopping recording", count);
+            self.end_capture();
         }
 
         *self.last_error.lock().unwrap() = Some(error.clone());
@@ -287,12 +327,6 @@ impl RecordingState {
         // Call error callback if set
         if let Some(callback) = self.error_callback.lock().unwrap().as_ref() {
             callback(&error);
-        }
-
-        // Fallback: stop recording after too many total errors
-        if count >= 15 {
-            log::error!("Too many total audio errors ({}), stopping recording", count);
-            self.stop_recording();
         }
     }
 
@@ -396,6 +430,8 @@ impl Default for RecordingState {
             buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
+            capture_lost: AtomicBool::new(false),
+            last_mic_chunk: Mutex::new(None),
             last_error: Mutex::new(None),
             error_callback: Mutex::new(None),
             stats: Mutex::new(RecordingStats::default()),
@@ -414,5 +450,66 @@ impl Clone for RecordingStats {
             total_duration: self.total_duration,
             last_activity: self.last_activity,
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recording_state() -> Arc<RecordingState> {
+        let state = RecordingState::new();
+        state.start_recording().unwrap();
+        state
+    }
+
+    #[test]
+    fn a_microphone_that_delivers_nothing_is_seen_even_while_paused() {
+        let state = recording_state();
+        let quiet = std::time::Duration::from_secs(3);
+        assert!(state.mic_stream_stalled(Instant::now(), quiet), "nothing ever came");
+        let chunk = |device_type| AudioChunk { data: vec![0.0; 480], sample_rate: 48000, timestamp: 0.0, chunk_id: 0, device_type };
+        let _ = state.send_audio_chunk(chunk(DeviceType::System));
+        assert!(state.mic_stream_stalled(Instant::now(), quiet), "the others' audio is not the microphone");
+        state.pause_recording().unwrap();
+        let _ = state.send_audio_chunk(chunk(DeviceType::Microphone)); // discarded, but it came
+        let now = Instant::now();
+        assert!(!state.mic_stream_stalled(now, quiet));
+        assert!(state.mic_stream_stalled(now + quiet, quiet));
+    }
+
+    #[test]
+    fn capture_ended_by_errors_is_reported_once() {
+        let state = recording_state();
+        for _ in 0..9 {
+            state.report_error(AudioError::DeviceDisconnected);
+        }
+        assert!(state.is_recording() && !state.take_capture_lost());
+        state.report_error(AudioError::DeviceDisconnected);
+        assert!(!state.is_recording());
+        assert!(state.take_capture_lost(), "the caller must stop and save for real");
+        assert!(!state.take_capture_lost(), "only once");
+        state.report_error(AudioError::DeviceDisconnected); // late errors of a dead capture
+        assert!(!state.take_capture_lost());
+    }
+
+    #[test]
+    fn a_swapped_microphone_starts_a_fresh_error_budget() {
+        let state = recording_state();
+        for _ in 0..9 {
+            state.report_error(AudioError::DeviceDisconnected);
+        }
+        state.reset_recoverable_errors();
+        for _ in 0..9 {
+            state.report_error(AudioError::DeviceDisconnected);
+        }
+        assert!(state.is_recording(), "18 errors across a successful swap do not end the capture");
+    }
+
+    #[test]
+    fn a_normal_stop_is_not_a_lost_capture() {
+        let state = recording_state();
+        state.stop_recording();
+        state.report_error(AudioError::ChannelClosed);
+        assert!(!state.take_capture_lost());
     }
 }

@@ -14,6 +14,7 @@ import {
 } from '@/lib/transcription-model-readiness';
 import { toast } from 'sonner';
 import { t } from '@/i18n/recording';
+import { userError } from '@/lib/userError';
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE = 'TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED';
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE = t('runtimeInitFailed');
@@ -58,16 +59,8 @@ export function useRecordingStart(
   const { setStatus } = useRecordingState();
 
   // Generate meeting title with timestamp
-  const generateMeetingTitle = useCallback(() => {
-    const now = new Date();
-    const day = String(now.getDate()).padStart(2, '0');
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const year = String(now.getFullYear()).slice(-2);
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const seconds = String(now.getSeconds()).padStart(2, '0');
-    return `Meeting ${day}_${month}_${year}_${hours}_${minutes}_${seconds}`;
-  }, []);
+  // The folder and the lists already carry date and time: the fallback title does not repeat them.
+  const generateMeetingTitle = useCallback(() => t('defaultTitle'), []);
 
   const getTranscriptionProvider = useCallback(async (): Promise<string> => {
     try {
@@ -280,7 +273,7 @@ export function useRecordingStart(
                 ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
                 : errorMsg);
               if (!isRuntimeError) {
-                alert(t('startFailedAlert', { error: errorMsg }));
+                toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
               }
             }
             Analytics.trackButtonClick('start_recording_error', 'sidebar_auto');
@@ -378,7 +371,7 @@ export function useRecordingStart(
             ? TRANSCRIPTION_RUNTIME_USER_MESSAGE
             : errorMsg);
           if (!isRuntimeError) {
-            alert(t('startFailedAlert', { error: errorMsg }));
+            toast.error(t('startFailedTitle'), { description: userError(errorMsg) });
           }
         }
         Analytics.trackButtonClick('start_recording_error', 'sidebar_direct');

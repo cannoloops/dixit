@@ -17,7 +17,7 @@ import { meetingDisplayTitle } from '@/lib/utils';
 import { locale } from '@/i18n';
 import { t } from '@/i18n/meeting';
 import { t as tShell } from '@/i18n/shell';
-import { useSummariesInProgress, cancelSummaryJob } from '@/hooks/useSummariesInProgress';
+import { useSummariesInProgress, useFinalPass, phaseLabel, cancelSummaryJob } from '@/hooks/useSummariesInProgress';
 
 // Custom hooks
 import { useMeetingData, isSummaryEdited, markSummaryEdited } from '@/hooks/meeting-details/useMeetingData';
@@ -25,6 +25,7 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { useSummaryGeneration } from '@/hooks/meeting-details/useSummaryGeneration';
 import { useTemplates } from '@/hooks/meeting-details/useTemplates';
 import { MeetingTypePicker } from '@/components/MeetingDetails/MeetingTypePicker';
+import { JumpTo } from '@/lib/notes';
 import { useCopyOperations } from '@/hooks/meeting-details/useCopyOperations';
 import { useMeetingNotes } from '@/hooks/meeting-details/useMeetingNotes';
 import { useMeetingOperations } from '@/hooks/meeting-details/useMeetingOperations';
@@ -61,6 +62,7 @@ export default function PageContent({
   segments,
   hasMore,
   isLoadingMore,
+  jumpOffset,
   totalCount,
   loadedCount,
   onLoadMore,
@@ -74,6 +76,8 @@ export default function PageContent({
   segments?: any[];
   hasMore?: boolean;
   isLoadingMore?: boolean;
+  /** Transcript line to open at (from the sidebar search). */
+  jumpOffset?: number;
   totalCount?: number;
   loadedCount?: number;
   onLoadMore?: () => void;
@@ -92,7 +96,7 @@ export default function PageContent({
   const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const titleBeforeEdit = useRef<string | null>(null);
-  const [jumpTo, setJumpTo] = useState<{ id: string; nonce: number } | null>(null);
+  const [jumpTo, setJumpTo] = useState<JumpTo | null>(null);
 
   // Ref to store the modal open function from SummaryGeneratorButtonGroup
   const openModelSettingsRef = useRef<(() => void) | null>(null);
@@ -100,7 +104,7 @@ export default function PageContent({
   const manuallySelectedTabMeetingIdsRef = useRef(new Set<string>());
 
   // Get model config from ConfigContext
-  const { modelConfig, setModelConfig, isModelConfigLoading } = useConfig();
+  const { modelConfig, isModelConfigLoading } = useConfig();
 
   // Custom hooks
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
@@ -199,9 +203,13 @@ export default function PageContent({
   const autoJob = summaryJobs.find(
     (job) => job.meeting_id === meeting.id && job.automatic && job.phase !== 'generating'
   );
+  const finalPass = useFinalPass();
   const handleCancelAuto = useCallback(async () => {
     if (!autoJob) return;
-    if (await cancelSummaryJob(autoJob).catch(() => false)) {
+    const cancelled = await cancelSummaryJob(autoJob).catch(() => null);
+    if (cancelled === null) {
+      toast.error(tShell('summaryCancelFailed'));
+    } else if (cancelled) {
       toast.info(tShell('autoSummaryCancelled'), { description: tShell('autoSummaryCancelledDesc') });
     } else {
       toast.info(tShell('summaryAlreadyDone'));
@@ -213,6 +221,14 @@ export default function PageContent({
     setActiveTab('transcript');
     setJumpTo({ id: lineId, nonce: Date.now() });
   }, [meeting.id]);
+
+  // A search hit opens the meeting at the line that matched.
+  useEffect(() => {
+    if (jumpOffset === undefined) return;
+    manuallySelectedTabMeetingIdsRef.current.add(meeting.id);
+    setActiveTab('transcript');
+    setJumpTo({ offset: jumpOffset, nonce: Date.now() });
+  }, [meeting.id, jumpOffset]);
 
   const handleStartEditingTitle = () => {
     titleBeforeEdit.current = meetingData.meetingTitle;
@@ -263,6 +279,7 @@ export default function PageContent({
     const edited = meetingData.isSummaryDirty || isSummaryEdited(meeting.id);
     const go = () => {
       markSummaryEdited(meeting.id, false);
+      meetingData.blockNoteSummaryRef.current?.discard();
       run();
     };
     if (edited && hasVisibleSummaryContent(meetingData.aiSummary)) setPendingOverwrite(() => go);
@@ -296,6 +313,13 @@ export default function PageContent({
             />
             <p className="mt-1 px-1 text-xs tabular-nums text-muted-foreground">
               {meetingDateLine(meeting.created_at, timeline.duration)}
+              {/* With an automatic summary waiting, the button already says it. */}
+              {finalPass && finalPass.meeting_id === meeting.id && !autoJob && (
+                <span role="status">
+                  {' · '}
+                  {phaseLabel({ meeting_id: meeting.id, automatic: false, phase: 'transcribing', progress: finalPass.progress, process_id: null })}
+                </span>
+              )}
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
@@ -370,7 +394,6 @@ export default function PageContent({
               summaryStatus={summaryGeneration.summaryStatus}
               transcripts={meetingData.transcripts}
               modelConfig={modelConfig}
-              setModelConfig={setModelConfig}
               onSaveModelConfig={handleSaveModelConfig}
               onSaveSummary={meetingData.handleSaveSummary}
               onSummaryChange={meetingData.handleSummaryChange}
@@ -388,8 +411,15 @@ export default function PageContent({
                 <MeetingTypePicker
                   meetingId={meeting.id}
                   refreshKey={summaryGeneration.summaryStatus}
-                  onChanged={() => {
-                    guardOverwrite(() => {
+                  onPick={(save) => {
+                    // The automatic summary is still waiting for the final transcript: generating
+                    // now would summarise the live one. It reads the saved type when it starts.
+                    if (autoJob && autoJob.phase !== 'generating') {
+                      void save().then((saved) => saved && toast.info(t('typeForAutoSummary')));
+                      return;
+                    }
+                    guardOverwrite(async () => {
+                      if (!(await save())) return;
                       templates.setSelectedTemplate('auto');
                       void summaryGeneration.handleGenerateSummary(customPrompt, 'auto');
                     });

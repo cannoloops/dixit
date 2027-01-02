@@ -37,12 +37,14 @@ fn parse_offset(t: &str) -> f64 {
     t.split(':').fold(0.0, |acc, part| acc * 60.0 + part.parse::<f64>().unwrap_or(0.0))
 }
 
-/// Joins consecutive lines of the same speaker (keeps the first start).
+/// Joins consecutive lines of the same speaker (keeps the first start). "Altri" is nobody in
+/// particular (an imported file, no speaker model): joined whole it was one block of an hour
+/// with a single time, so it starts a new block every minute.
 pub fn merge_lines(lines: &[(String, f64, String)]) -> Vec<(String, f64, String)> {
     let mut out: Vec<(String, f64, String)> = Vec::new();
     for (name, start, text) in lines {
         match out.last_mut() {
-            Some(last) if last.0 == *name => {
+            Some(last) if last.0 == *name && (name != "Altri" || *start - last.1 < 60.0) => {
                 last.2 = format!("{} {}", last.2, text.trim()).trim().to_string();
             }
             _ => out.push((name.clone(), *start, text.trim().to_string())),

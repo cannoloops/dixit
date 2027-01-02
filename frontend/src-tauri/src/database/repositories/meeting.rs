@@ -228,7 +228,7 @@ impl MeetingsRepository {
         let now = Utc::now().naive_utc();
 
         let rows_affected =
-            sqlx::query("UPDATE meetings SET title = ?, base_title = NULL, updated_at = ? WHERE id = ?")
+            sqlx::query("UPDATE meetings SET title = ?, base_title = NULL, title_by_user = 1, updated_at = ? WHERE id = ?")
                 .bind(new_title)
                 .bind(now)
                 .bind(meeting_id)
@@ -242,7 +242,14 @@ impl MeetingsRepository {
         Ok(true)
     }
 
+    /// The title was typed by the user (an import, the MCP `transcribe_file`): summaries leave it alone.
+    pub async fn mark_title_by_user(pool: &SqlitePool, meeting_id: &str) -> Result<(), SqlxError> {
+        sqlx::query("UPDATE meetings SET title_by_user = 1 WHERE id = ?").bind(meeting_id).execute(pool).await?;
+        Ok(())
+    }
+
     /// Appends the AI title to the meeting's base name; a later summary replaces it.
+    /// A title the user chose (`title_by_user`) is not touched: only automatic names get one.
     pub async fn update_meeting_name(
         pool: &SqlitePool,
         meeting_id: &str,
@@ -251,8 +258,8 @@ impl MeetingsRepository {
         let mut transaction = pool.begin().await?;
         let now = Utc::now();
 
-        let Some((title, base_title)) = sqlx::query_as::<_, (String, Option<String>)>(
-            "SELECT title, base_title FROM meetings WHERE id = ?",
+        let Some((title, base_title, by_user)) = sqlx::query_as::<_, (String, Option<String>, bool)>(
+            "SELECT title, base_title, title_by_user FROM meetings WHERE id = ?",
         )
         .bind(meeting_id)
         .fetch_optional(&mut *transaction)
@@ -260,6 +267,9 @@ impl MeetingsRepository {
         else {
             return Ok(false); // Meeting not found
         };
+        if by_user {
+            return Ok(false);
+        }
         let base = base_title.unwrap_or(title);
         let new_title = with_ai_title(&base, ai_title);
 
@@ -361,14 +371,19 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let title = || async { sqlx::query_scalar::<_, String>("SELECT title FROM meetings").fetch_one(&pool).await.unwrap() };
+        let title = || async { sqlx::query_scalar::<_, String>("SELECT title FROM meetings WHERE id = 'm'").fetch_one(&pool).await.unwrap() };
 
         MeetingsRepository::update_meeting_name(&pool, "m", "Primo").await.unwrap();
         MeetingsRepository::update_meeting_name(&pool, "m", "Secondo").await.unwrap();
         assert_eq!(title().await, "Teams – Secondo");
 
+        // A name the user gave stays as it is, whether renamed by hand or typed for an import.
         MeetingsRepository::update_meeting_title(&pool, "m", "Cliente X").await.unwrap();
         MeetingsRepository::update_meeting_name(&pool, "m", "Terzo").await.unwrap();
-        assert_eq!(title().await, "Cliente X – Terzo");
+        assert_eq!(title().await, "Cliente X");
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('i', 'Prova SAL portale ordini', ?, ?)").bind(now).bind(now).execute(&pool).await.unwrap();
+        MeetingsRepository::mark_title_by_user(&pool, "i").await.unwrap();
+        MeetingsRepository::update_meeting_name(&pool, "i", "Aggiornamento stato progetto").await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, String>("SELECT title FROM meetings WHERE id = 'i'").fetch_one(&pool).await.unwrap(), "Prova SAL portale ordini");
     }
 }
