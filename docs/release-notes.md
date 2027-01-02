@@ -2,8 +2,9 @@
 - La ricerca nella barra laterale trova le parole in qualsiasi ordine, cerca anche in note e riassunti e apre la riunione nel punto trovato.
 - Il riassunto si legge bene alla dimensione normale della finestra; le tabelle si vedono sempre come tabelle, con le stesse colonne, e titoli ed etichette seguono le maiuscole dell'italiano.
 - Il riassunto non cambia più il titolo che hai dato tu a una riunione, e tra i partecipanti mette solo i nomi detti nella call.
-- Se chiudi Dixit mentre registri, o subito dopo lo stop, la riunione viene salvata prima di uscire.
+- Se chiudi Dixit mentre registri, o subito dopo lo stop, la riunione viene salvata prima di uscire; alla riapertura Dixit finisce da sola trascrizione e riassunto.
 - Con il disco pieno Dixit avvisa, tiene l'audio e riprova; l'audio già scritto non si perde.
+- Un pezzo di audio rovinato non fa più perdere il resto della registrazione.
 - Se il microfono o l'audio di sistema si perdono durante una call, Dixit salva, avvisa e prova a ripartire; ti avverte anche quando sta registrando solo il tuo microfono.
 - Trascrizione definitiva, «Ritrascrivi» e Importa si mettono in coda, mostrano a che punto sono e si possono annullare; «Ritrascrivi» conserva i nomi dei parlanti.
 - Le note scritte durante la registrazione si possono correggere ed eliminare subito.

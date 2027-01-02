@@ -2,7 +2,7 @@
     "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
     "productName": "Dixit",
     "mainBinaryName": "Dixit",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "identifier": "com.vitomanuguerra.trascrivi",
     "build": {
         "frontendDist": "../out",
